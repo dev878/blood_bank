@@ -1,0 +1,296 @@
+const pool = require('../../../../shared/db/pool');
+const { checkEligibility } = require('../../../../shared/utils/eligibility.utils');
+
+/**
+ * POST /api/donors
+ * Create donor profile (step 2 of registration). Requires authenticated donor user.
+ */
+async function createDonor(req, res) {
+  try {
+    const { blood_type, date_of_birth, address } = req.body;
+    const userId = req.user.id;
+
+    if (!blood_type || !date_of_birth) {
+      return res.status(400).json({ error: 'blood_type and date_of_birth are required.' });
+    }
+
+    const validBloodTypes = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+    if (!validBloodTypes.includes(blood_type)) {
+      return res.status(400).json({ error: 'Invalid blood type.', valid: validBloodTypes });
+    }
+
+    // Check if donor profile already exists
+    const existing = await pool.query('SELECT id FROM donors WHERE user_id = $1', [userId]);
+    if (existing.rows.length > 0) {
+      return res.status(409).json({ error: 'Donor profile already exists.' });
+    }
+
+    const result = await pool.query(
+      `INSERT INTO donors (user_id, blood_type, date_of_birth, address, status)
+       VALUES ($1, $2, $3, $4, 'pending_review')
+       RETURNING *`,
+      [userId, blood_type, date_of_birth, address || null]
+    );
+
+    res.status(201).json({ donor: result.rows[0] });
+  } catch (err) {
+    console.error('Create donor error:', err);
+    res.status(500).json({ error: 'Failed to create donor profile.' });
+  }
+}
+
+/**
+ * GET /api/donors/:id
+ * Get donor by ID. Staff can view any donor; donors can view only their own.
+ */
+async function getDonor(req, res) {
+  try {
+    const donorId = parseInt(req.params.id);
+
+    const result = await pool.query(
+      `SELECT d.*, u.email, u.full_name, u.phone
+       FROM donors d
+       JOIN users u ON d.user_id = u.id
+       WHERE d.id = $1`,
+      [donorId]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Donor not found.' });
+    }
+
+    const donor = result.rows[0];
+
+    // Donors can only view their own profile
+    if (req.user.role === 'donor' && donor.user_id !== req.user.id) {
+      return res.status(403).json({ error: 'Forbidden. Cannot view other donors.' });
+    }
+
+    // Hide staff notes from donors
+    if (req.user.role === 'donor') {
+      delete donor.staff_notes;
+    }
+
+    res.json({ donor });
+  } catch (err) {
+    console.error('Get donor error:', err);
+    res.status(500).json({ error: 'Failed to fetch donor.' });
+  }
+}
+
+/**
+ * GET /api/donors/me
+ * Get current donor's own profile by user_id.
+ */
+async function getMyDonorProfile(req, res) {
+  try {
+    const result = await pool.query(
+      `SELECT d.*, u.email, u.full_name, u.phone
+       FROM donors d
+       JOIN users u ON d.user_id = u.id
+       WHERE d.user_id = $1`,
+      [req.user.id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Donor profile not found. Complete registration step 2.' });
+    }
+
+    res.json({ donor: result.rows[0] });
+  } catch (err) {
+    console.error('Get my donor error:', err);
+    res.status(500).json({ error: 'Failed to fetch donor profile.' });
+  }
+}
+
+/**
+ * GET /api/donors
+ * List all donors. Staff only.
+ */
+async function listDonors(req, res) {
+  try {
+    const { blood_type, status, search } = req.query;
+
+    let query = `
+      SELECT d.*, u.email, u.full_name, u.phone
+      FROM donors d
+      JOIN users u ON d.user_id = u.id
+      WHERE 1=1
+    `;
+    const params = [];
+
+    if (blood_type) {
+      params.push(blood_type);
+      query += ` AND d.blood_type = $${params.length}`;
+    }
+
+    if (status) {
+      params.push(status);
+      query += ` AND d.status = $${params.length}`;
+    }
+
+    if (search) {
+      params.push(`%${search}%`);
+      query += ` AND (u.full_name ILIKE $${params.length} OR u.email ILIKE $${params.length})`;
+    }
+
+    query += ' ORDER BY d.created_at DESC';
+
+    const result = await pool.query(query, params);
+    res.json({ donors: result.rows, count: result.rows.length });
+  } catch (err) {
+    console.error('List donors error:', err);
+    res.status(500).json({ error: 'Failed to list donors.' });
+  }
+}
+
+/**
+ * GET /api/donors/:id/eligibility
+ * Check donor eligibility. Pure read — does not update stored date.
+ */
+async function getEligibility(req, res) {
+  try {
+    const donorId = parseInt(req.params.id);
+
+    const result = await pool.query(
+      'SELECT id, user_id, blood_type, status, last_donation_date, next_eligible_date, deferral_reason FROM donors WHERE id = $1',
+      [donorId]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Donor not found.' });
+    }
+
+    const donor = result.rows[0];
+
+    // Donors can only check their own eligibility
+    if (req.user.role === 'donor' && donor.user_id !== req.user.id) {
+      return res.status(403).json({ error: 'Forbidden.' });
+    }
+
+    // Deferred donors are never eligible until deferral is lifted
+    if (donor.status === 'deferred') {
+      return res.json({
+        eligible: false,
+        reason: 'deferred',
+        deferral_reason: donor.deferral_reason,
+        nextEligibleDate: null,
+      });
+    }
+
+    if (donor.status !== 'eligible') {
+      return res.json({
+        eligible: false,
+        reason: `status_${donor.status}`,
+        nextEligibleDate: null,
+      });
+    }
+
+    const eligibility = checkEligibility(donor.last_donation_date);
+
+    res.json({
+      eligible: eligibility.eligible,
+      nextEligibleDate: eligibility.nextEligibleDate,
+      daysRemaining: eligibility.daysRemaining,
+      lastDonationDate: donor.last_donation_date,
+    });
+  } catch (err) {
+    console.error('Eligibility check error:', err);
+    res.status(500).json({ error: 'Failed to check eligibility.' });
+  }
+}
+
+/**
+ * PATCH /api/donors/:id/approve
+ * Staff approves a donor (sets status to eligible).
+ */
+async function approveDonor(req, res) {
+  try {
+    const donorId = parseInt(req.params.id);
+
+    const result = await pool.query(
+      `UPDATE donors
+       SET status = 'eligible', deferral_reason = NULL, updated_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [donorId]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Donor not found.' });
+    }
+
+    res.json({ donor: result.rows[0], message: 'Donor approved and eligible for donation.' });
+  } catch (err) {
+    console.error('Approve donor error:', err);
+    res.status(500).json({ error: 'Failed to approve donor.' });
+  }
+}
+
+/**
+ * PATCH /api/donors/:id/defer
+ * Staff defers a donor with mandatory reason.
+ */
+async function deferDonor(req, res) {
+  try {
+    const donorId = parseInt(req.params.id);
+    const { deferral_reason } = req.body;
+
+    if (!deferral_reason || deferral_reason.trim().length === 0) {
+      return res.status(400).json({ error: 'deferral_reason is required when deferring a donor.' });
+    }
+
+    const result = await pool.query(
+      `UPDATE donors
+       SET status = 'deferred', deferral_reason = $2, updated_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [donorId, deferral_reason.trim()]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Donor not found.' });
+    }
+
+    res.json({ donor: result.rows[0], message: 'Donor deferred.' });
+  } catch (err) {
+    console.error('Defer donor error:', err);
+    res.status(500).json({ error: 'Failed to defer donor.' });
+  }
+}
+
+/**
+ * PATCH /api/donors/:id/notes
+ * Staff updates internal notes on a donor (not visible to donors or hospitals).
+ */
+async function updateStaffNotes(req, res) {
+  try {
+    const donorId = parseInt(req.params.id);
+    const { staff_notes } = req.body;
+
+    const result = await pool.query(
+      `UPDATE donors SET staff_notes = $2, updated_at = NOW() WHERE id = $1 RETURNING *`,
+      [donorId, staff_notes]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Donor not found.' });
+    }
+
+    res.json({ donor: result.rows[0] });
+  } catch (err) {
+    console.error('Update notes error:', err);
+    res.status(500).json({ error: 'Failed to update notes.' });
+  }
+}
+
+module.exports = {
+  createDonor,
+  getDonor,
+  getMyDonorProfile,
+  listDonors,
+  getEligibility,
+  approveDonor,
+  deferDonor,
+  updateStaffNotes,
+};
