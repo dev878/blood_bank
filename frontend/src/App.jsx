@@ -7,12 +7,14 @@ import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Profile from './pages/donor/Profile';
+import DonorHistory from './pages/donor/History';
 import DonorSearch from './pages/bloodbank/DonorSearch';
+import StaffDashboard from './pages/bloodbank/StaffDashboard';
+import InventoryView from './pages/bloodbank/InventoryView';
 
 export default function App() {
   const { token, isAuthenticated, user } = useAuth();
 
-  // Wire token getter for API client
   useEffect(() => {
     setTokenGetter(() => token);
   }, [token]);
@@ -37,23 +39,13 @@ export default function App() {
           <Route path="/register" element={<Register />} />
 
           {/* Donor routes */}
-          <Route path="/donor/profile" element={
-            <ProtectedRoute roles={['donor']}>
-              <Profile />
-            </ProtectedRoute>
-          } />
+          <Route path="/donor/profile" element={<ProtectedRoute roles={['donor']}><Profile /></ProtectedRoute>} />
+          <Route path="/donor/history" element={<ProtectedRoute roles={['donor']}><DonorHistory /></ProtectedRoute>} />
 
           {/* Blood bank staff routes */}
-          <Route path="/staff/dashboard" element={
-            <ProtectedRoute roles={['blood_bank_staff']}>
-              <DonorSearch />
-            </ProtectedRoute>
-          } />
-          <Route path="/staff/donors" element={
-            <ProtectedRoute roles={['blood_bank_staff']}>
-              <DonorSearch />
-            </ProtectedRoute>
-          } />
+          <Route path="/staff/dashboard" element={<ProtectedRoute roles={['blood_bank_staff']}><StaffDashboard /></ProtectedRoute>} />
+          <Route path="/staff/donors" element={<ProtectedRoute roles={['blood_bank_staff']}><DonorSearch /></ProtectedRoute>} />
+          <Route path="/staff/inventory" element={<ProtectedRoute roles={['blood_bank_staff']}><InventoryView /></ProtectedRoute>} />
 
           {/* Catch-all */}
           <Route path="/" element={<Navigate to={getDefaultRoute()} replace />} />

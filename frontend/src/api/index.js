@@ -16,3 +16,15 @@ export const donorAPI = {
   defer: (id, data) => api.patch(`/donors/${id}/defer`, data),
   updateNotes: (id, data) => api.patch(`/donors/${id}/notes`, data),
 };
+
+export const inventoryAPI = {
+  listInventory: (params) => api.get('/inventory', { params }),
+  getAvailability: () => api.get('/inventory/availability'),
+  getItem: (id) => api.get(`/inventory/${id}`),
+};
+
+export const donationAPI = {
+  record: (data) => api.post('/donations', data),
+  list: (params) => api.get('/donations', { params }),
+  get: (id) => api.get(`/donations/${id}`),
+};
