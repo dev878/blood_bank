@@ -1,0 +1,80 @@
+const pool = require('../../../../shared/db/pool');
+
+/**
+ * GET /api/donors/:id/health-passport
+ * Returns donor's donation timeline with hemoglobin readings and milestone badges.
+ */
+async function getHealthPassport(req, res) {
+  try {
+    const donorId = parseInt(req.params.id);
+
+    // Get donor info
+    const donorResult = await pool.query(
+      `SELECT d.*, u.full_name, u.email
+       FROM donors d JOIN users u ON d.user_id = u.id
+       WHERE d.id = $1`,
+      [donorId]
+    );
+
+    if (donorResult.rows.length === 0) {
+      return res.status(404).json({ error: 'Donor not found.' });
+    }
+
+    const donor = donorResult.rows[0];
+
+    // Check access: donors can only see their own
+    if (req.user.role === 'donor' && donor.user_id !== req.user.id) {
+      return res.status(403).json({ error: 'Forbidden.' });
+    }
+
+    // Get donation history with hemoglobin readings
+    const donationsResult = await pool.query(
+      `SELECT id, blood_type, units, donation_type, donation_date, hemoglobin_reading, staff_notes
+       FROM donations
+       WHERE donor_id = $1
+       ORDER BY donation_date DESC`,
+      [donorId]
+    );
+
+    // Calculate milestones
+    const totalDonations = donor.total_donations || 0;
+    const milestones = [
+      { threshold: 5, label: 'First Five', description: '15 lives potentially saved', icon: '⭐' },
+      { threshold: 10, label: 'Dedicated Donor', description: '30 lives potentially saved', icon: '🌟' },
+      { threshold: 25, label: 'Silver Donor', description: '75 lives potentially saved', icon: '🥈' },
+      { threshold: 50, label: 'Gold Donor', description: '150 lives potentially saved', icon: '🥇' },
+      { threshold: 100, label: 'Platinum Donor', description: '300 lives potentially saved', icon: '💎' },
+    ];
+
+    const earnedMilestones = milestones.filter(m => totalDonations >= m.threshold);
+    const nextMilestone = milestones.find(m => totalDonations < m.threshold) || null;
+
+    // Hemoglobin trend (for future chart)
+    const hemoglobinReadings = donationsResult.rows
+      .filter(d => d.hemoglobin_reading)
+      .map(d => ({ date: d.donation_date, value: parseFloat(d.hemoglobin_reading) }));
+
+    res.json({
+      donor: {
+        id: donor.id,
+        full_name: donor.full_name,
+        blood_type: donor.blood_type,
+        total_donations: totalDonations,
+        last_donation_date: donor.last_donation_date,
+        next_eligible_date: donor.next_eligible_date,
+      },
+      donations: donationsResult.rows,
+      milestones: {
+        earned: earnedMilestones,
+        next: nextMilestone,
+        progress: nextMilestone ? Math.round((totalDonations / nextMilestone.threshold) * 100) : 100,
+      },
+      hemoglobinReadings,
+    });
+  } catch (err) {
+    console.error('Health passport error:', err);
+    res.status(500).json({ error: 'Failed to fetch health passport.' });
+  }
+}
+
+module.exports = { getHealthPassport };

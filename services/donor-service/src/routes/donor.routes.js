@@ -10,6 +10,7 @@ const {
   deferDonor,
   updateStaffNotes,
 } = require('../controllers/donor.controller');
+const { getHealthPassport } = require('../controllers/health-passport.controller');
 const { verifyToken, requireRole } = require('../../../../shared/middleware/auth.middleware');
 
 // All donor routes require authentication
@@ -28,5 +29,6 @@ router.patch('/:id/notes', requireRole('blood_bank_staff'), updateStaffNotes);
 // Shared routes (donor sees own, staff sees any)
 router.get('/:id', requireRole('donor', 'blood_bank_staff'), getDonor);
 router.get('/:id/eligibility', requireRole('donor', 'blood_bank_staff'), getEligibility);
+router.get('/:id/health-passport', requireRole('donor', 'blood_bank_staff'), getHealthPassport);
 
 module.exports = router;
