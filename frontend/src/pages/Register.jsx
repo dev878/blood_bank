@@ -20,9 +20,24 @@ export default function Register() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
+  const [abhaId, setAbhaId] = useState('');
 
   // Role selector
   const [role, setRole] = useState('donor');
+
+  const formatAbhaId = (value) => {
+    const digits = value.replace(/\D/g, '');
+    let formatted = '';
+    if (digits.length > 0) formatted += digits.substring(0, 2);
+    if (digits.length > 2) formatted += '-' + digits.substring(2, 6);
+    if (digits.length > 6) formatted += '-' + digits.substring(6, 10);
+    if (digits.length > 10) formatted += '-' + digits.substring(10, 14);
+    return formatted;
+  };
+
+  const handleAbhaChange = (e) => {
+    setAbhaId(formatAbhaId(e.target.value));
+  };
 
   // Donor Step 2 fields
   const [bloodType, setBloodType] = useState('');
@@ -61,7 +76,7 @@ export default function Register() {
 
     try {
       // Send fullName and phone to ensure backend validation passes
-      const data = await registerAPI(email, password, role, fullName, phone);
+      const data = await registerAPI(email, password, role, fullName, phone, role === 'donor' ? abhaId : undefined);
 
       login(data.user, data.token);
       setTokenGetter(() => data.token);
@@ -239,6 +254,15 @@ export default function Register() {
                 placeholder={role === 'donor' ? 'Your phone number' : role === 'hospital_admin' ? 'Hospital reception number' : 'Blood bank contact number'}
                 value={phone} onChange={(e) => setPhone(e.target.value)} />
             </div>
+
+            {role === 'donor' && (
+              <div className="form-group">
+                <label className="form-label" htmlFor="reg-abha">ABHA Health ID</label>
+                <input id="reg-abha" type="text" className="form-input"
+                  placeholder="XX-XXXX-XXXX-XXXX"
+                  value={abhaId} onChange={handleAbhaChange} maxLength="17" required />
+              </div>
+            )}
 
             {/* Hospital-specific field */}
             {role === 'hospital_admin' && (

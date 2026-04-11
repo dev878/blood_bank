@@ -99,13 +99,13 @@ export default function Login() {
         <form onSubmit={handleSubmit}>
           <div className="form-group">
             <label className="form-label" htmlFor="login-email">
-              {selectedRole === 'donor' ? 'Email' : selectedRole === 'hospital_admin' ? 'Hospital Admin Email' : 'Staff Email'}
+              {selectedRole === 'donor' ? 'Email or ABHA ID' : selectedRole === 'hospital_admin' ? 'Hospital Admin Email' : 'Staff Email'}
             </label>
             <input
               id="login-email"
-              type="email"
+              type={selectedRole === 'donor' ? 'text' : 'email'}
               className="form-input"
-              placeholder={selectedRole === 'donor' ? 'donor@email.com' : selectedRole === 'hospital_admin' ? 'admin@hospital.com' : 'staff@bloodbank.com'}
+              placeholder={selectedRole === 'donor' ? 'donor@email.com or XX-XXXX-XXXX-XXXX' : selectedRole === 'hospital_admin' ? 'admin@hospital.com' : 'staff@bloodbank.com'}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               required

@@ -11,10 +11,19 @@ const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
  */
 async function register(req, res) {
   try {
-    const { email, password, full_name, phone, role } = req.body;
+    const { email, password, full_name, phone, role, abha_id } = req.body;
 
     if (!email || !password || !full_name) {
       return res.status(400).json({ error: 'Email, password, and full_name are required.' });
+    }
+
+    if (role === 'donor') {
+      if (!abha_id) {
+        return res.status(400).json({ error: 'ABHA ID is required for donors.' });
+      }
+      if (!/^\d{2}-\d{4}-\d{4}-\d{4}$/.test(abha_id)) {
+        return res.status(400).json({ error: 'Invalid ABHA ID format. Expected XX-XXXX-XXXX-XXXX.' });
+      }
     }
 
     // Check if user already exists
@@ -35,10 +44,10 @@ async function register(req, res) {
     try {
       await client.query('BEGIN');
       const result = await client.query(
-        `INSERT INTO users (email, password_hash, role, full_name, phone)
-         VALUES ($1, $2, $3, $4, $5)
-         RETURNING id, email, role, full_name, phone, created_at`,
-        [email, password_hash, userRole, full_name, phone || null]
+        `INSERT INTO users (email, password_hash, role, full_name, phone, abha_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, email, role, full_name, phone, abha_id, created_at`,
+        [email, password_hash, userRole, full_name, phone || null, abha_id || null]
       );
       user = result.rows[0];
 
@@ -85,7 +94,7 @@ async function login(req, res) {
     }
 
     const result = await pool.query(
-      'SELECT id, email, password_hash, role, full_name, phone FROM users WHERE email = $1',
+      'SELECT id, email, password_hash, role, full_name, phone, abha_id FROM users WHERE email = $1 OR abha_id = $1',
       [email]
     );
 
