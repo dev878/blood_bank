@@ -300,7 +300,7 @@ export default function Register() {
                 </div>
                 <div className="form-group">
                   <label className="form-label" htmlFor="reg-dob">Date of Birth</label>
-                  <input id="reg-dob" type="date" className="form-input" value={dateOfBirth} onChange={(e) => setDateOfBirth(e.target.value)} required />
+                  <input id="reg-dob" type="date" className="form-input" value={dateOfBirth} max={new Date().toISOString().split("T")[0]} onChange={(e) => setDateOfBirth(e.target.value)} required />
                 </div>
                 <div className="form-group">
                   <label className="form-label" htmlFor="reg-address">Address</label>
