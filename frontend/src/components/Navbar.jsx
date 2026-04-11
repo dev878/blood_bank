@@ -26,7 +26,8 @@ export default function Navbar() {
       { to: '/staff/requests', label: 'Requests' },
     ],
     hospital_admin: [
-      { to: '/hospital/dashboard', label: 'Dashboard' }
+      { to: '/hospital/dashboard', label: 'Dashboard' },
+      { to: '/hospital/patients', label: 'Medical Portal' }
     ],
   };
 

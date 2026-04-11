@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import * as donorAPI from '../../api/donor';
+import api from '../../api/client';
 
 export default function DonorSearch() {
   const [donors, setDonors] = useState([]);
@@ -12,6 +13,7 @@ export default function DonorSearch() {
   const [actionLoading, setActionLoading] = useState(false);
   const [deferralReason, setDeferralReason] = useState('');
   const [staffNotes, setStaffNotes] = useState('');
+  const [rating, setRating] = useState(0);
 
   useEffect(() => {
     fetchDonors();
@@ -37,6 +39,7 @@ export default function DonorSearch() {
     setSelectedDonor(donor);
     setStaffNotes(donor.staff_notes || '');
     setDeferralReason('');
+    setRating(donor.staff_rating || 0);
     try {
       const data = await donorAPI.checkEligibility(donor.id);
       setEligibility(data);
@@ -81,6 +84,16 @@ export default function DonorSearch() {
       await fetchDonors();
     } catch (err) {
       alert('Failed to save notes');
+    }
+  };
+
+  const handleRate = async (rateVal) => {
+    setRating(rateVal);
+    try {
+      await api.patch(`/donors/${selectedDonor.id}/rating`, { rating: rateVal });
+      await fetchDonors();
+    } catch (err) {
+      alert('Failed to rate donor');
     }
   };
 
@@ -145,7 +158,10 @@ export default function DonorSearch() {
                     <td>{donor.email}</td>
                     <td><span style={{ fontWeight: 700, color: 'var(--color-primary)' }}>{donor.blood_type}</span></td>
                     <td><span className={`badge ${statusBadge[donor.status]}`}>{donor.status?.replace(/_/g, ' ')}</span></td>
-                    <td>{donor.total_donations || 0}</td>
+                    <td>
+                      <div>{donor.total_donations || 0}</div>
+                      {donor.staff_rating && <div style={{ fontSize: '12px', color: '#eab308' }}>{'★'.repeat(donor.staff_rating)}</div>}
+                    </td>
                     <td>
                       <button className="btn btn-sm btn-secondary" onClick={() => selectDonor(donor)}>
                         View
@@ -173,6 +189,20 @@ export default function DonorSearch() {
               <div>
                 <span style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>Status</span>
                 <div><span className={`badge ${statusBadge[selectedDonor.status]}`}>{selectedDonor.status?.replace(/_/g, ' ')}</span></div>
+              </div>
+              <div>
+                <span style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>Rating</span>
+                <div style={{ display: 'flex', gap: '4px', cursor: 'pointer', fontSize: '1.25rem' }}>
+                  {[1, 2, 3, 4, 5].map(star => (
+                    <span 
+                      key={star} 
+                      onClick={() => handleRate(star)}
+                      style={{ color: star <= rating ? '#eab308' : '#e5e7eb' }}
+                    >
+                      ★
+                    </span>
+                  ))}
+                </div>
               </div>
               {eligibility && (
                 <div>

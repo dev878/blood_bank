@@ -104,7 +104,12 @@ export default function Register() {
       });
       navigate('/donor/profile');
     } catch (err) {
-      setError(err.response?.data?.error || 'Profile creation failed.');
+      if (err.response?.status === 409) {
+        // Donor profile already exists, redirect gracefully
+        navigate('/donor/profile');
+      } else {
+        setError(err.response?.data?.error || 'Profile creation failed.');
+      }
     } finally {
       setLoading(false);
     }

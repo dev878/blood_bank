@@ -14,6 +14,7 @@ import InventoryView from './pages/bloodbank/InventoryView';
 import WastageView from './pages/bloodbank/WastageView';
 import RequestsView from './pages/bloodbank/RequestsView';
 import HospitalDashboard from './pages/hospital/HospitalDashboard';
+import PatientPortal from './pages/hospital/PatientPortal';
 import PassportView from './pages/donor/PassportView';
 import CompleteProfile from './pages/donor/CompleteProfile';
 import Unauthorized from './pages/Unauthorized';
@@ -59,6 +60,7 @@ export default function App() {
 
           {/* Hospital Routes */}
           <Route path="/hospital/dashboard" element={<ProtectedRoute roles={['hospital_admin']}><HospitalDashboard /></ProtectedRoute>} />
+          <Route path="/hospital/patients" element={<ProtectedRoute roles={['hospital_admin']}><PatientPortal /></ProtectedRoute>} />
 
           {/* Unauthorized */}
           <Route path="/unauthorized" element={<Unauthorized />} />

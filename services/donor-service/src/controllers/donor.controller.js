@@ -307,6 +307,87 @@ async function updateStaffNotes(req, res) {
   }
 }
 
+/**
+ * PATCH /api/donors/:id/rating
+ * Submit a staff rating (1-5) for a donor.
+ */
+async function rateDonor(req, res) {
+  try {
+    const { id } = req.params;
+    const { rating } = req.body;
+
+    if (rating < 1 || rating > 5) {
+      return res.status(400).json({ error: 'Rating must be between 1 and 5.' });
+    }
+
+    const result = await pool.query(
+      `UPDATE donors SET staff_rating = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
+      [rating, id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Donor not found.' });
+    }
+
+    res.json({ donor: result.rows[0] });
+  } catch (err) {
+    console.error('Rate donor error:', err);
+    res.status(500).json({ error: 'Failed to rate donor.' });
+  }
+}
+
+/**
+ * POST /api/donors/:id/visits
+ * Add a doctor visit (and optional prescriptions) for a donor.
+ */
+async function addDoctorVisit(req, res) {
+  const client = await pool.connect();
+  try {
+    const { id: donorId } = req.params;
+    const { doctor_name, diagnosis_notes, prescriptions } = req.body;
+    const userId = req.user.id;
+
+    if (!doctor_name) {
+      return res.status(400).json({ error: 'doctor_name is required.' });
+    }
+
+    // Find hospital_id from user
+    const hosp = await client.query('SELECT id FROM hospitals WHERE user_id = $1', [userId]);
+    const hospitalId = hosp.rows.length > 0 ? hosp.rows[0].id : null;
+
+    await client.query('BEGIN');
+
+    const visitResult = await client.query(
+      `INSERT INTO doctor_visits (donor_id, hospital_id, doctor_name, diagnosis_notes, recorded_by)
+       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      [donorId, hospitalId, doctor_name, diagnosis_notes || null, userId]
+    );
+    const visit = visitResult.rows[0];
+
+    const insertedPrescriptions = [];
+    if (prescriptions && Array.isArray(prescriptions)) {
+      for (const rx of prescriptions) {
+        if (!rx.medicine_name) continue;
+        const rxRes = await client.query(
+          `INSERT INTO prescriptions (visit_id, medicine_name, dosage, duration, instructions)
+           VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+          [visit.id, rx.medicine_name, rx.dosage || null, rx.duration || null, rx.instructions || null]
+        );
+        insertedPrescriptions.push(rxRes.rows[0]);
+      }
+    }
+
+    await client.query('COMMIT');
+    res.status(201).json({ visit, prescriptions: insertedPrescriptions });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Add visit error:', err);
+    res.status(500).json({ error: 'Failed to add doctor visit.' });
+  } finally {
+    client.release();
+  }
+}
+
 module.exports = {
   createDonor,
   getDonor,
@@ -316,4 +397,6 @@ module.exports = {
   approveDonor,
   deferDonor,
   updateStaffNotes,
+  rateDonor,
+  addDoctorVisit,
 };

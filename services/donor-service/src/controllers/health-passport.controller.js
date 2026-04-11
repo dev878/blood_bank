@@ -57,6 +57,39 @@ async function getHealthPassport(req, res) {
     const isMale = donor.gender && donor.gender.toLowerCase() === 'male';
     const minHemoglobin = isMale ? 13.0 : 12.5;
 
+    // Fetch doctor visits and prescriptions
+    const visitsResult = await pool.query(
+      `SELECT v.id, v.visit_date, v.doctor_name, v.diagnosis_notes,
+              h.name as hospital_name
+       FROM doctor_visits v
+       LEFT JOIN hospitals h ON v.hospital_id = h.id
+       WHERE v.donor_id = $1
+       ORDER BY v.visit_date DESC`,
+      [donorId]
+    );
+    const visits = visitsResult.rows;
+
+    if (visits.length > 0) {
+      const visitIds = visits.map(v => v.id);
+      const scriptsResult = await pool.query(
+        `SELECT id, visit_id, medicine_name, dosage, duration, instructions, created_at
+         FROM prescriptions
+         WHERE visit_id = ANY($1)
+         ORDER BY created_at DESC`,
+        [visitIds]
+      );
+      
+      const scriptsByVisit = {};
+      scriptsResult.rows.forEach(rx => {
+        if (!scriptsByVisit[rx.visit_id]) scriptsByVisit[rx.visit_id] = [];
+        scriptsByVisit[rx.visit_id].push(rx);
+      });
+
+      visits.forEach(v => {
+        v.prescriptions = scriptsByVisit[v.id] || [];
+      });
+    }
+
     res.json({
       donor: {
         id: donor.id,
@@ -75,6 +108,7 @@ async function getHealthPassport(req, res) {
         progress: nextMilestone ? Math.round((totalDonations / nextMilestone.threshold) * 100) : 100,
       },
       hemoglobinReadings,
+      doctor_visits: visits,
     });
   } catch (err) {
     console.error('Health passport error:', err);
