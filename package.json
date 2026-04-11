@@ -28,10 +28,9 @@
     "donor-management"
   ],
   "license": "MIT",
-  "devDependencies": {
-    "concurrently": "^9.2.1"
-  },
+  "devDependencies": {},
   "dependencies": {
+    "concurrently": "^9.2.1",
     "cors": "^2.8.6",
     "express": "^5.2.1",
     "http-proxy-middleware": "^3.0.5"
