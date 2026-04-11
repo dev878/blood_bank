@@ -1,16 +1,28 @@
 /**
  * BloodBridge API Gateway + Process Manager
+ * 
+ * Simple reverse proxy using Node's built-in http module.
+ * No http-proxy-middleware dependency — zero ambiguity about path handling.
  */
 
-const express = require('express');
-const { createProxyMiddleware } = require('http-proxy-middleware');
-const cors = require('cors');
+const http = require('http');
 const { spawn } = require('child_process');
 const path = require('path');
 
 const GATEWAY_PORT = process.env.PORT || 10000;
 
-// ─── Service definitions ──────────────────────────────────────────────────────
+// ─── Route table: prefix → internal port ──────────────────────────────────────
+const ROUTES = [
+  { prefix: '/api/auth',          port: 3001 },
+  { prefix: '/api/donors',        port: 3001 },
+  { prefix: '/api/inventory',     port: 3002 },
+  { prefix: '/api/donations',     port: 3002 },
+  { prefix: '/api/hospitals',     port: 3003 },
+  { prefix: '/api/requests',      port: 3003 },
+  { prefix: '/api/notifications', port: 3004 },
+];
+
+// ─── Spawn microservices ──────────────────────────────────────────────────────
 const services = [
   { name: 'donor-service',        dir: 'services/donor-service',        port: 3001 },
   { name: 'inventory-service',    dir: 'services/inventory-service',    port: 3002 },
@@ -18,11 +30,8 @@ const services = [
   { name: 'notification-service', dir: 'services/notification-service', port: 3004 },
 ];
 
-// ─── Spawn each microservice ──────────────────────────────────────────────────
 services.forEach(({ name, dir, port }) => {
   const cwd = path.resolve(__dirname, dir);
-
-  // Strip PORT so services don't accidentally use Render's public port
   const { PORT: _removed, ...envWithoutPort } = process.env;
   const env = {
     ...envWithoutPort,
@@ -38,95 +47,72 @@ services.forEach(({ name, dir, port }) => {
   child.on('exit', (code, signal) => {
     if (code !== 0) console.error(`[${name}] exited — code=${code} signal=${signal}`);
   });
-
-  console.log(`[gateway] ✓ Spawned ${name} on internal port ${port}`);
+  console.log(`[gateway] ✓ Spawned ${name} → localhost:${port}`);
 });
 
-// ─── Wait for services to boot, then start gateway ───────────────────────────
-const BOOT_DELAY_MS = 6000;
-
+// ─── Start gateway after services boot ────────────────────────────────────────
 setTimeout(() => {
-  const app = express();
 
-  // Allow all origins (Vercel → Render)
-  app.use(cors({ origin: '*' }));
+  const server = http.createServer((clientReq, clientRes) => {
+    // CORS headers for every response
+    clientRes.setHeader('Access-Control-Allow-Origin', '*');
+    clientRes.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    clientRes.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-internal-secret');
 
-  // Health check
-  app.get('/health', (_req, res) =>
-    res.json({ status: 'ok', service: 'api-gateway', timestamp: new Date().toISOString() })
-  );
+    // Handle preflight
+    if (clientReq.method === 'OPTIONS') {
+      clientRes.writeHead(204);
+      clientRes.end();
+      return;
+    }
 
-  // Request logging
-  app.use((req, _res, next) => {
-    console.log(`[gateway] ← ${req.method} ${req.originalUrl}`);
-    next();
+    // Health check
+    if (clientReq.url === '/health') {
+      clientRes.writeHead(200, { 'Content-Type': 'application/json' });
+      clientRes.end(JSON.stringify({ status: 'ok', service: 'api-gateway', timestamp: new Date().toISOString() }));
+      return;
+    }
+
+    // Find matching route
+    const route = ROUTES.find(r => clientReq.url.startsWith(r.prefix));
+    if (!route) {
+      clientRes.writeHead(404, { 'Content-Type': 'application/json' });
+      clientRes.end(JSON.stringify({ error: 'No matching service for this path' }));
+      return;
+    }
+
+    console.log(`[gateway] ${clientReq.method} ${clientReq.url} → localhost:${route.port}`);
+
+    // Forward the request — FULL path preserved, no stripping
+    const proxyOpts = {
+      hostname: 'localhost',
+      port: route.port,
+      path: clientReq.url,        // <-- FULL original path, e.g. /api/auth/register
+      method: clientReq.method,
+      headers: clientReq.headers,
+    };
+
+    const proxyReq = http.request(proxyOpts, (proxyRes) => {
+      // Copy CORS headers onto the proxied response
+      proxyRes.headers['access-control-allow-origin'] = '*';
+      clientRes.writeHead(proxyRes.statusCode, proxyRes.headers);
+      proxyRes.pipe(clientRes, { end: true });
+    });
+
+    proxyReq.on('error', (err) => {
+      console.error(`[gateway] Proxy error → localhost:${route.port}: ${err.message}`);
+      if (!clientRes.headersSent) {
+        clientRes.writeHead(502, { 'Content-Type': 'application/json' });
+        clientRes.end(JSON.stringify({ error: 'Service unavailable', details: err.message }));
+      }
+    });
+
+    // Pipe request body (for POST/PATCH/PUT)
+    clientReq.pipe(proxyReq, { end: true });
   });
 
-  // ── Route table ───────────────────────────────────────────────────────────
-  // IMPORTANT: We use router-level middleware with pathFilter instead of
-  // app.use('/api/auth', proxy) because Express strips the mount path before
-  // forwarding, but our microservices expect the FULL path (e.g. /api/auth/register).
-
-  const donorProxy = createProxyMiddleware({
-    target: 'http://localhost:3001',
-    changeOrigin: true,
-    pathFilter: ['/api/auth', '/api/auth/**', '/api/donors', '/api/donors/**'],
-    proxyTimeout: 30000,
-    on: {
-      error: (err, req, res) => {
-        console.error(`[gateway] Proxy error → donor-service | ${err.message}`);
-        if (!res.headersSent) res.status(502).json({ error: 'donor-service unavailable' });
-      },
-    },
-  });
-
-  const inventoryProxy = createProxyMiddleware({
-    target: 'http://localhost:3002',
-    changeOrigin: true,
-    pathFilter: ['/api/inventory', '/api/inventory/**', '/api/donations', '/api/donations/**'],
-    proxyTimeout: 30000,
-    on: {
-      error: (err, req, res) => {
-        console.error(`[gateway] Proxy error → inventory-service | ${err.message}`);
-        if (!res.headersSent) res.status(502).json({ error: 'inventory-service unavailable' });
-      },
-    },
-  });
-
-  const requestProxy = createProxyMiddleware({
-    target: 'http://localhost:3003',
-    changeOrigin: true,
-    pathFilter: ['/api/hospitals', '/api/hospitals/**', '/api/requests', '/api/requests/**'],
-    proxyTimeout: 30000,
-    on: {
-      error: (err, req, res) => {
-        console.error(`[gateway] Proxy error → request-service | ${err.message}`);
-        if (!res.headersSent) res.status(502).json({ error: 'request-service unavailable' });
-      },
-    },
-  });
-
-  const notificationProxy = createProxyMiddleware({
-    target: 'http://localhost:3004',
-    changeOrigin: true,
-    pathFilter: ['/api/notifications', '/api/notifications/**'],
-    proxyTimeout: 30000,
-    on: {
-      error: (err, req, res) => {
-        console.error(`[gateway] Proxy error → notification-service | ${err.message}`);
-        if (!res.headersSent) res.status(502).json({ error: 'notification-service unavailable' });
-      },
-    },
-  });
-
-  // Mount proxies at root level — full path is preserved
-  app.use(donorProxy);
-  app.use(inventoryProxy);
-  app.use(requestProxy);
-  app.use(notificationProxy);
-
-  app.listen(GATEWAY_PORT, () => {
+  server.listen(GATEWAY_PORT, () => {
     console.log(`[gateway] 🚀 API Gateway live on port ${GATEWAY_PORT}`);
   });
 
-}, BOOT_DELAY_MS);
+}, 6000);

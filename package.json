@@ -26,9 +26,6 @@
   "license": "MIT",
   "devDependencies": {},
   "dependencies": {
-    "concurrently": "^9.2.1",
-    "cors": "^2.8.6",
-    "express": "^5.2.1",
-    "http-proxy-middleware": "^3.0.5"
+    "concurrently": "^9.2.1"
   }
 }
