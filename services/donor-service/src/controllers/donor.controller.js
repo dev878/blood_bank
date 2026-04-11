@@ -1,5 +1,6 @@
 const pool = require('../../../../shared/db/pool');
 const { checkEligibility } = require('../../../../shared/utils/eligibility.utils');
+const notify = require('../../../../shared/utils/notify');
 
 /**
  * POST /api/donors
@@ -7,11 +8,11 @@ const { checkEligibility } = require('../../../../shared/utils/eligibility.utils
  */
 async function createDonor(req, res) {
   try {
-    const { blood_type, date_of_birth, address } = req.body;
+    const { blood_type, date_of_birth, address, gender } = req.body;
     const userId = req.user.id;
 
-    if (!blood_type || !date_of_birth) {
-      return res.status(400).json({ error: 'blood_type and date_of_birth are required.' });
+    if (!blood_type || !date_of_birth || !gender) {
+      return res.status(400).json({ error: 'blood_type, gender, and date_of_birth are required.' });
     }
 
     const validBloodTypes = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
@@ -26,10 +27,10 @@ async function createDonor(req, res) {
     }
 
     const result = await pool.query(
-      `INSERT INTO donors (user_id, blood_type, date_of_birth, address, status)
-       VALUES ($1, $2, $3, $4, 'pending_review')
+      `INSERT INTO donors (user_id, blood_type, date_of_birth, address, gender, status)
+       VALUES ($1, $2, $3, $4, $5, 'pending_review')
        RETURNING *`,
-      [userId, blood_type, date_of_birth, address || null]
+      [userId, blood_type, date_of_birth, address || null, gender]
     );
 
     res.status(201).json({ donor: result.rows[0] });
@@ -220,7 +221,18 @@ async function approveDonor(req, res) {
       return res.status(404).json({ error: 'Donor not found.' });
     }
 
-    res.json({ donor: result.rows[0], message: 'Donor approved and eligible for donation.' });
+    const donor = result.rows[0];
+
+    // Fire notification to the donor (non-blocking)
+    notify({
+      user_id: donor.user_id,
+      type: 'donor_approved',
+      title: '✅ You are now eligible to donate!',
+      message: 'Your donor profile has been reviewed and approved. You can now schedule a blood donation.',
+      meta: { donor_id: donorId },
+    });
+
+    res.json({ donor, message: 'Donor approved and eligible for donation.' });
   } catch (err) {
     console.error('Approve donor error:', err);
     res.status(500).json({ error: 'Failed to approve donor.' });
@@ -252,7 +264,18 @@ async function deferDonor(req, res) {
       return res.status(404).json({ error: 'Donor not found.' });
     }
 
-    res.json({ donor: result.rows[0], message: 'Donor deferred.' });
+    const donor = result.rows[0];
+
+    // Fire notification to the donor (non-blocking)
+    notify({
+      user_id: donor.user_id,
+      type: 'donor_deferred',
+      title: '⚠️ Your donation eligibility has been deferred',
+      message: `Your donor profile has been deferred by blood bank staff. Reason: ${deferral_reason.trim()}`,
+      meta: { donor_id: donorId, deferral_reason: deferral_reason.trim() },
+    });
+
+    res.json({ donor, message: 'Donor deferred.' });
   } catch (err) {
     console.error('Defer donor error:', err);
     res.status(500).json({ error: 'Failed to defer donor.' });

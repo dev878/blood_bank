@@ -54,14 +54,19 @@ async function getHealthPassport(req, res) {
       .filter(d => d.hemoglobin_reading)
       .map(d => ({ date: d.donation_date, value: parseFloat(d.hemoglobin_reading) }));
 
+    const isMale = donor.gender && donor.gender.toLowerCase() === 'male';
+    const minHemoglobin = isMale ? 13.0 : 12.5;
+
     res.json({
       donor: {
         id: donor.id,
         full_name: donor.full_name,
         blood_type: donor.blood_type,
+        gender: donor.gender || 'Unknown',
         total_donations: totalDonations,
         last_donation_date: donor.last_donation_date,
         next_eligible_date: donor.next_eligible_date,
+        min_hemoglobin: minHemoglobin,
       },
       donations: donationsResult.rows,
       milestones: {

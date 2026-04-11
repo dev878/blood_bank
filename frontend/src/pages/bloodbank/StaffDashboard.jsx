@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
-import { donorAPI, donationAPI, inventoryAPI } from '../../api';
+import * as donorAPI from '../../api/donor';
+import * as donationAPI from '../../api/donation';
+import * as inventoryAPI from '../../api/inventory';
 
 export default function StaffDashboard() {
   const [availability, setAvailability] = useState([]);
@@ -23,19 +25,30 @@ export default function StaffDashboard() {
 
   const fetchDashboard = async () => {
     try {
-      const [avail, donations, donorList] = await Promise.allSettled([
+      const [avail, donations] = await Promise.allSettled([
         inventoryAPI.getAvailability(),
         donationAPI.list({ limit: 10 }),
-        donorAPI.listDonors({ status: 'eligible' }),
       ]);
-
-      if (avail.status === 'fulfilled') setAvailability(avail.value.data.availability || []);
-      if (donations.status === 'fulfilled') setRecentDonations(donations.value.data.donations || []);
-      if (donorList.status === 'fulfilled') setDonors(donorList.value.data.donors || []);
+      if (avail.status === 'fulfilled') setAvailability(avail.value.availability || []);
+      if (donations.status === 'fulfilled') setRecentDonations(donations.value.donations || []);
     } catch (err) {
       console.error('Dashboard fetch error:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleOpenRecordModal = async () => {
+    setShowRecordModal(true);
+    try {
+      // Force destroying browser cache with a timestamp
+      const res = await donorAPI.listDonors({ _t: Date.now() });
+      const fullList = res.donors || [];
+      // Only show eligible donors
+      setDonors(fullList.filter(d => d.status === 'eligible'));
+    } catch (err) {
+      alert('Failed to load eligible donors. Check network connection.');
+      setDonors([]);
     }
   };
 
@@ -79,7 +92,7 @@ export default function StaffDashboard() {
           <h1>Blood Bank Dashboard</h1>
           <p>Inventory overview, donations, and staff operations</p>
         </div>
-        <button className="btn btn-primary" onClick={() => setShowRecordModal(true)}>
+        <button className="btn btn-primary" onClick={handleOpenRecordModal}>
           + Record Donation
         </button>
       </div>
@@ -185,10 +198,31 @@ export default function StaffDashboard() {
                 <select className="form-select" value={donorId} onChange={(e) => setDonorId(e.target.value)} required>
                   <option value="">Select eligible donor</option>
                   {donors.map((d) => (
-                    <option key={d.id} value={d.id}>{d.full_name} ({d.blood_type})</option>
+                    <option key={d.id} value={d.id}>{d.full_name} ({d.blood_type}) — {d.gender || 'Gender N/A'}</option>
                   ))}
                 </select>
               </div>
+              {donorId && (() => {
+                const selectedDonor = donors.find(d => String(d.id) === String(donorId));
+                const isMale = selectedDonor?.gender?.toLowerCase() === 'male';
+                const minHb = isMale ? 13.0 : 12.5;
+                return (
+                  <div style={{
+                    padding: '0.75rem 1rem', marginBottom: '1rem', borderRadius: '8px',
+                    background: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.2)',
+                    fontSize: '13px', color: 'var(--text-secondary)'
+                  }}>
+                    <strong style={{ color: 'var(--text-primary)' }}>
+                      {selectedDonor?.full_name}
+                    </strong> — Gender: <strong>{selectedDonor?.gender || 'Unknown'}</strong>
+                    <br />
+                    Minimum Hemoglobin Required: <strong style={{ color: 'var(--primary-color)' }}>≥ {minHb} g/dL</strong>
+                    <span style={{ color: 'var(--text-muted)', marginLeft: '4px' }}>
+                      ({isMale ? 'Male threshold' : 'Female/Other threshold'})
+                    </span>
+                  </div>
+                );
+              })()}
               <div className="form-group">
                 <label className="form-label">Units</label>
                 <input type="number" className="form-input" value={donationUnits} onChange={(e) => setDonationUnits(e.target.value)} min="0.5" max="2" step="0.5" required />
@@ -202,7 +236,11 @@ export default function StaffDashboard() {
               </div>
               <div className="form-group">
                 <label className="form-label">Hemoglobin Reading (g/dL)</label>
-                <input type="number" className="form-input" value={hemoglobin} onChange={(e) => setHemoglobin(e.target.value)} step="0.1" min="7" max="20" placeholder="e.g. 14.5" />
+                <input type="number" className="form-input" value={hemoglobin} onChange={(e) => setHemoglobin(e.target.value)} step="0.1" min="7" max="20" placeholder={(() => {
+                  const sel = donors.find(d => String(d.id) === String(donorId));
+                  const isMale = sel?.gender?.toLowerCase() === 'male';
+                  return isMale ? 'Min 13.0 for Male' : 'Min 12.5 for Female/Other';
+                })()} />
               </div>
               <div className="form-group">
                 <label className="form-label">Staff Notes</label>

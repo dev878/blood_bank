@@ -1,105 +1,130 @@
-## Objective
-Build a system for a blood bank where donors can register, blood banks can track donations and inventory by blood type, and hospitals can request urgent blood units with notifications.
+# BloodBridge — Blood Bank Management System
 
-## Timeline
-3 hours (subject to adjustment at the company's discretion).
+> A production-grade, microservices-based blood bank management platform connecting donors, blood banks, and hospitals in a unified lifecycle.
 
-## Goals
-- Deliver a functional, end-to-end donor, blood bank, and hospital workflow for registration, donation tracking, inventory visibility, and urgent requests.
-- Demonstrate engineering workflow, commit discipline, and documentation quality.
+---
 
-## Core Features (MVP)
-- Donor registration and profile lifecycle management.
-- Blood bank workflows to record donations and manage inventory by blood type.
-- Hospital request flow for urgent blood units with notification handling.
-- Inventory visibility and prioritization for urgent requests.
-- Internal notes or operational context for blood bank staff (not hospital-facing).
+## 🏗️ Architecture Overview
 
-## Functional Requirements
-- Support donor onboarding, donation recording, and inventory updates.
-- Enable hospitals to create and track urgent requests.
-- Provide visibility into inventory availability by blood type and request status.
-- Offer ways to locate and organize donor, inventory, and request records.
-- Maintain an auditable record of key changes.
+BloodBridge is a **Node.js microservices monorepo** with a **React + Vite** frontend. Services communicate over HTTP.
 
-## Non-Functional Requirements
-- Maintain consistent UX and responsive UI for desktop and mobile.
-- Use clear error handling and validation feedback.
-- Follow secure coding practices and role-appropriate visibility.
-- Ensure code readability and maintainability.
+```
+bloodbridge/
+├── services/
+│   ├── donor-service/        # Port 3001 — Auth, donor profiles, eligibility
+│   ├── inventory-service/    # Port 3002 — Donations, FIFO inventory, expiry
+│   ├── request-service/      # Port 3003 — Hospital registration, blood requests, fulfillment
+│   └── notification-service/ # Port 3004 — In-app notifications (Commit 7)
+├── shared/
+│   ├── db/pool.js            # Shared PostgreSQL pool (Supabase)
+│   ├── middleware/           # JWT auth middleware
+│   └── utils/                # eligibility.utils.js, notify.js
+├── frontend/                 # React + Vite + Tailwind CSS
+└── docs/
+    └── migrations/           # SQL migration files
+```
 
-## Illustrative User Flows
-- Donor registers and the blood bank confirms eligibility and records a donation.
-- Blood bank updates inventory after donation intake and reviews current stock.
-- Hospital submits an urgent request and receives status updates and notifications.
-- Blood bank fulfills a request and records fulfillment details and status changes.
+---
 
-## Testing Expectations
-- Unit and integration tests are strongly encouraged, with a clear test command documented in `README.md`.
+## 🚀 Quick Start
 
-## Suggested Microservices (Optional)
-- Donor Service: manage donor registration and eligibility workflows.
-- Inventory Service: record donations, manage blood unit availability, and track stock by blood type.
-- Request Service: manage hospital requests and fulfillment status.
-- Notification Service: send urgent alerts and request updates.
+### Prerequisites
+- Node.js 18+
+- PostgreSQL (or a Supabase project)
 
-## Key Technical Opportunities (Optional)
-- Postgres for donors, inventory, requests, and audit history.
-- Redis for caching inventory views and urgent request queues.
-- Queue for asynchronous notifications and request updates.
-- Frontend for donor, blood bank, and hospital experiences.
-- Docker Compose for local orchestration of services.
+### 1. Clone & Install
 
-## Stretch Opportunities
-- Eligibility and deferral tracking with reminders.
-- Expiry and shelf-life management with automated alerts.
-- Geolocation-aware routing of urgent requests to nearby banks.
-- Analytics for donation trends and fulfillment latency.
+```bash
+git clone <repo-url>
+cd 2026-piet-blood-bank-inventory-02
+npm install          # installs root + all workspaces
+```
 
-## Delivery Approach (Required)
-Students are expected to follow a disciplined development workflow. These practices are part of the evaluation:
-- Discovery: clarify requirements, list assumptions, define scope.
-- Planning: define milestones and a task breakdown.
-- Implementation: write small, incremental commits with clear intent.
-- Verification: run tests and check critical flows.
-- Documentation: maintain clear and complete repository documentation.
-- Review: use AI responsibly and record AI review notes for each commit.
+### 2. Environment Setup
 
-## Repository-Based Practical Exercise
-The main exercise is an individual practical implementation activity. Every participating student must work through a repository under the designated organization.
+Copy `.env.example` to `.env` and fill in your values:
 
-Evaluation will be primarily based on the contents of the repository, the quality and sequence of commits, the associated documentation, and the final state referenced by the submitted commit ID.
+```env
+DATABASE_URL=postgresql://...
+JWT_SECRET=your_jwt_secret
+INTERNAL_SECRET=bloodbridge-internal-secret
+DONOR_SERVICE_PORT=3001
+INVENTORY_SERVICE_PORT=3002
+REQUEST_SERVICE_PORT=3003
+NOTIFICATION_SERVICE_PORT=3004
+```
 
-## Repository Rules
-- Students must commit their work regularly to the repository. Work that is not reflected in the repository may be treated as non-existent for evaluation purposes.
-- The final evaluated submission will be tied to a specific commit ID declared by the participant.
-- The Loom demo video must correspond to the exact repository state represented by the submitted commit ID.
+### 3. Run Database Migrations
 
-## Mandatory Repository Structure and Documentation
-Every repository must include complete and readable documentation within the repository itself. At a minimum, the following items are mandatory:
+```bash
+node migrate.js
+# Also run docs/migrations/07_notifications.sql for Commit 7
+```
 
-### Required Items and Expectations
-- `README.md`: clear setup and execution instructions so that a reviewer can spin up the project locally, install dependencies, configure required steps, and run the application without guesswork.
-- Development documentation: describe implementation approach, technical decisions, milestones, challenges, trade-offs, and evolution of the solution.
-- Feature documentation: describe what has been implemented, which features are complete, which are partial, and how implemented capabilities address the problem statement.
-- Design philosophy: explain the design philosophy or engineering approach used (e.g., simplicity-first, modularity, rapid validation, automation-first, robustness, user-centered flow).
-- Business or domain understanding notes: document business context, user assumptions, business rules, domain constraints, and decision logic inferred or applied.
-- AI review files for commits: for each commit made by the student, there must be a corresponding AI review file that records AI-assisted review, reflection, or assessment for that commit.
+### 4. Start Services
 
-## Commit Discipline and Change Traceability
-Commit quality is an explicit evaluation parameter. Students are expected to work in disciplined, incremental steps rather than with bulk, last-minute changes.
+Open 5 separate terminals (or use a process manager like PM2):
 
-- Commits must be meaningful, incremental, and properly described.
-- Commit messages should clearly indicate what changed and why.
-- Large, vague, or last-minute bulk commits may attract negative evaluation.
-- Students must maintain a clear mapping between work done and repository history.
-- For every commit, the student must prepare or maintain a corresponding AI review file that captures review notes, AI-assisted critique, or reflective analysis for that commit.
-- The AI review record should help reviewers understand how AI was used responsibly, what was accepted or rejected, and how decisions were refined.
+```bash
+npm run dev:donor          # Donor service on :3001
+npm run dev:inventory      # Inventory service on :3002
+npm run dev:request        # Request service on :3003
+npm run dev:notification   # Notification service on :3004
+npm run dev:frontend       # React frontend on :5173
+```
 
-### Suggested Commit Practice
-- Make commits at logical checkpoints rather than only at the end.
-- Keep messages specific, for example: "Add authentication flow and session middleware" rather than "updates".
-- Use documentation commits whenever major design, feature, or domain decisions change.
+---
 
-## Evaluation Notes
-Students will be judged on both the final implementation and the development process. Adhering to the expectations in this document is required and directly impacts evaluation.
+## 📋 API Reference (Summary)
+
+### Donor Service `:3001`
+| Method | Endpoint | Role | Description |
+|--------|----------|------|-------------|
+| POST | `/api/auth/register` | Public | Register user |
+| POST | `/api/auth/login` | Public | Login |
+| GET | `/api/auth/me` | Any | Get current user |
+| POST | `/api/donors` | donor | Create donor profile |
+| GET | `/api/donors/me` | donor | My profile |
+| GET | `/api/donors/:id` | donor/staff | Get donor |
+| GET | `/api/donors/:id/eligibility` | donor/staff | Eligibility check |
+| GET | `/api/donors/:id/health-passport` | donor/staff | Health passport |
+| PATCH | `/api/donors/:id/approve` | staff | Approve donor |
+| PATCH | `/api/donors/:id/defer` | staff | Defer donor |
+
+### Inventory Service `:3002`
+| Method | Endpoint | Role | Description |
+|--------|----------|------|-------------|
+| POST | `/api/donations` | staff | Record donation + update inventory |
+| GET | `/api/donations` | staff/donor | List donations |
+| GET | `/api/inventory` | staff | List inventory |
+| GET | `/api/inventory/availability` | staff/hospital | Blood availability |
+| GET | `/api/inventory/expiring` | staff | Expiring units alert |
+| GET | `/api/inventory/wastage` | staff | Wastage log |
+
+### Request Service `:3003`
+| Method | Endpoint | Role | Description |
+|--------|----------|------|-------------|
+| POST | `/api/hospitals/register` | hospital_admin | Register hospital |
+| POST | `/api/requests` | hospital_admin | Create blood request |
+| GET | `/api/requests/my-requests` | hospital_admin | My requests |
+| GET | `/api/requests/all` | staff | All requests (priority sorted) |
+| PATCH | `/api/requests/:id/fulfill` | staff | Fulfill / partial fulfill |
+
+### Notification Service `:3004`
+| Method | Endpoint | Role | Description |
+|--------|----------|------|-------------|
+| POST | `/api/notifications/send` | Internal | Push notification (x-internal-secret) |
+| GET | `/api/notifications` | Any auth | List my notifications |
+| PATCH | `/api/notifications/:id/read` | Any auth | Mark one as read |
+| PATCH | `/api/notifications/read-all` | Any auth | Mark all as read |
+| DELETE | `/api/notifications/:id` | Any auth | Delete notification |
+
+---
+
+## 👤 Roles
+
+| Role | Access |
+|------|--------|
+| `donor` | Register, manage profile, view donation history, check eligibility, view health passport |
+| `blood_bank_staff` | Manage donors, record donations, manage inventory, fulfill requests, view wastage |
+| `hospital_admin` | Register hospital, submit blood requests, track request status |

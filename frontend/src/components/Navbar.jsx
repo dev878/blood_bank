@@ -16,17 +16,17 @@ export default function Navbar() {
     donor: [
       { to: '/donor/profile', label: 'My Profile' },
       { to: '/donor/history', label: 'History' },
+      { to: '/donor/passport', label: 'Health Passport' },
     ],
     blood_bank_staff: [
       { to: '/staff/dashboard', label: 'Dashboard' },
       { to: '/staff/donors', label: 'Donors' },
       { to: '/staff/inventory', label: 'Inventory' },
+      { to: '/staff/wastage', label: 'Expiry & Wastage' },
       { to: '/staff/requests', label: 'Requests' },
     ],
     hospital_admin: [
-      { to: '/hospital/dashboard', label: 'Dashboard' },
-      { to: '/hospital/requests', label: 'My Requests' },
-      { to: '/hospital/new-request', label: 'New Request' },
+      { to: '/hospital/dashboard', label: 'Dashboard' }
     ],
   };
 

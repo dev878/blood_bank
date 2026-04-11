@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS inventory_wastage_log (
   blood_type      VARCHAR(5) NOT NULL,
   units_wasted    NUMERIC(4,2) NOT NULL,
   reason          TEXT NOT NULL,
-  discarded_by    INTEGER REFERENCES users(id),
+  discarded_by    INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at      TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 

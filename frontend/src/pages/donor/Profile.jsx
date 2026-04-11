@@ -1,13 +1,16 @@
 import { useState, useEffect } from 'react';
-import { donorAPI } from '../../api';
+import { useNavigate } from 'react-router-dom';
+import * as donorAPI from '../../api/donor';
 import { useAuth } from '../../context/AuthContext';
 
 export default function Profile() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [donor, setDonor] = useState(null);
   const [eligibility, setEligibility] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [profileMissing, setProfileMissing] = useState(false);
 
   useEffect(() => {
     fetchProfile();
@@ -15,18 +18,22 @@ export default function Profile() {
 
   const fetchProfile = async () => {
     try {
-      const { data } = await donorAPI.getMyProfile();
+      const data = await donorAPI.getMyProfile();
       setDonor(data.donor);
 
       // Fetch eligibility
       try {
         const eligRes = await donorAPI.checkEligibility(data.donor.id);
-        setEligibility(eligRes.data);
+        setEligibility(eligRes);
       } catch (e) {
         // Eligibility check may fail if not yet eligible
       }
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to load profile.');
+      if (err.response?.status === 404) {
+        setProfileMissing(true);
+      } else {
+        setError(err.response?.data?.error || 'Failed to load profile.');
+      }
     } finally {
       setLoading(false);
     }
@@ -37,6 +44,22 @@ export default function Profile() {
       <div className="loading-container">
         <div className="spinner"></div>
         <span>Loading profile...</span>
+      </div>
+    );
+  }
+
+  if (profileMissing) {
+    return (
+      <div className="auth-container">
+        <div className="auth-card" style={{ textAlign: 'center' }}>
+          <div className="auth-header">
+            <h1>Complete Your Profile</h1>
+            <p>Your account was created, but your donor profile is not set up yet.</p>
+          </div>
+          <button className="btn btn-primary btn-block btn-lg" onClick={() => navigate('/donor/complete-profile')}>
+            Complete Profile Now →
+          </button>
+        </div>
       </div>
     );
   }
@@ -82,6 +105,16 @@ export default function Profile() {
             <div>
               <span style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>Blood Type</span>
               <div style={{ fontSize: '1.5rem', fontWeight: 700, color: 'var(--color-primary)' }}>{donor.blood_type}</div>
+            </div>
+            <div>
+              <span style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>Gender</span>
+              <div style={{ fontWeight: 600 }}>{donor.gender || 'Not specified'}</div>
+            </div>
+            <div>
+              <span style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>Min. Hemoglobin for Donation</span>
+              <div style={{ fontWeight: 600, color: 'var(--color-primary)' }}>
+                ≥ {donor.gender?.toLowerCase() === 'male' ? '13.0' : '12.5'} g/dL
+              </div>
             </div>
             <div>
               <span style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>Date of Birth</span>

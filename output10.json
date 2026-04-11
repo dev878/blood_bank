@@ -1,0 +1,12 @@
+[
+  {
+    "id": 11,
+    "email": "gdev@gmail.cpm",
+    "password_hash": "$2a$12$Avc.Ymzo7TSTogpXS6varehaQDX2qu7434AMUTv1w7KjZbDhGVE36",
+    "role": "hospital_admin",
+    "full_name": "Devansh Gupta",
+    "phone": "7372976210",
+    "created_at": "2026-03-31T22:01:57.910Z",
+    "updated_at": "2026-03-31T22:01:57.910Z"
+  }
+]

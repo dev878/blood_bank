@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { inventoryAPI } from '../../api';
+import * as inventoryAPI from '../../api/inventory';
 
 export default function InventoryView() {
   const [inventory, setInventory] = useState([]);
@@ -19,12 +19,12 @@ export default function InventoryView() {
       if (statusFilter) params.status = statusFilter;
 
       const [inv, avail] = await Promise.all([
-        inventoryAPI.listInventory(params),
+        inventoryAPI.getInventory(params),
         inventoryAPI.getAvailability(),
       ]);
 
-      setInventory(inv.data.inventory || []);
-      setAvailability(avail.data.availability || []);
+      setInventory(inv.inventory || []);
+      setAvailability(avail.availability || []);
     } catch (err) {
       console.error('Fetch inventory error:', err);
     } finally {

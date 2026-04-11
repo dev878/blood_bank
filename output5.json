@@ -1,0 +1,46 @@
+[
+  {
+    "column_name": "id",
+    "data_type": "integer"
+  },
+  {
+    "column_name": "donor_id",
+    "data_type": "integer"
+  },
+  {
+    "column_name": "blood_bank_id",
+    "data_type": "integer"
+  },
+  {
+    "column_name": "blood_type",
+    "data_type": "character varying"
+  },
+  {
+    "column_name": "units",
+    "data_type": "numeric"
+  },
+  {
+    "column_name": "donation_type",
+    "data_type": "USER-DEFINED"
+  },
+  {
+    "column_name": "donation_date",
+    "data_type": "date"
+  },
+  {
+    "column_name": "hemoglobin_reading",
+    "data_type": "numeric"
+  },
+  {
+    "column_name": "staff_notes",
+    "data_type": "text"
+  },
+  {
+    "column_name": "recorded_by",
+    "data_type": "integer"
+  },
+  {
+    "column_name": "created_at",
+    "data_type": "timestamp with time zone"
+  }
+]

@@ -1,0 +1,18 @@
+[
+  {
+    "conname": "donations_pkey",
+    "pg_get_constraintdef": "PRIMARY KEY (id)"
+  },
+  {
+    "conname": "donations_donor_id_fkey",
+    "pg_get_constraintdef": "FOREIGN KEY (donor_id) REFERENCES donors(id) ON DELETE CASCADE"
+  },
+  {
+    "conname": "donations_blood_bank_id_fkey",
+    "pg_get_constraintdef": "FOREIGN KEY (blood_bank_id) REFERENCES blood_banks(id)"
+  },
+  {
+    "conname": "donations_recorded_by_fkey",
+    "pg_get_constraintdef": "FOREIGN KEY (recorded_by) REFERENCES users(id)"
+  }
+]

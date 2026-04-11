@@ -13,8 +13,17 @@
     "dev:request": "cd services/request-service && npm run dev",
     "dev:notification": "cd services/notification-service && npm run dev",
     "dev:frontend": "cd frontend && npm run dev",
+    "dev": "concurrently \"npm run dev:donor\" \"npm run dev:inventory\" \"npm run dev:request\" \"npm run dev:notification\" \"npm run dev:frontend\"",
     "test": "npm run test --workspaces --if-present"
   },
-  "keywords": ["blood-bank", "healthcare", "inventory", "donor-management"],
-  "license": "MIT"
+  "keywords": [
+    "blood-bank",
+    "healthcare",
+    "inventory",
+    "donor-management"
+  ],
+  "license": "MIT",
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
 }

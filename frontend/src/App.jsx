@@ -11,6 +11,12 @@ import DonorHistory from './pages/donor/History';
 import DonorSearch from './pages/bloodbank/DonorSearch';
 import StaffDashboard from './pages/bloodbank/StaffDashboard';
 import InventoryView from './pages/bloodbank/InventoryView';
+import WastageView from './pages/bloodbank/WastageView';
+import RequestsView from './pages/bloodbank/RequestsView';
+import HospitalDashboard from './pages/hospital/HospitalDashboard';
+import PassportView from './pages/donor/PassportView';
+import CompleteProfile from './pages/donor/CompleteProfile';
+import Unauthorized from './pages/Unauthorized';
 
 export default function App() {
   const { token, isAuthenticated, user } = useAuth();
@@ -41,11 +47,21 @@ export default function App() {
           {/* Donor routes */}
           <Route path="/donor/profile" element={<ProtectedRoute roles={['donor']}><Profile /></ProtectedRoute>} />
           <Route path="/donor/history" element={<ProtectedRoute roles={['donor']}><DonorHistory /></ProtectedRoute>} />
+          <Route path="/donor/passport" element={<ProtectedRoute roles={['donor']}><PassportView /></ProtectedRoute>} />
+          <Route path="/donor/complete-profile" element={<ProtectedRoute roles={['donor']}><CompleteProfile /></ProtectedRoute>} />
 
-          {/* Blood bank staff routes */}
+          {/* Blood Bank Routes */}
           <Route path="/staff/dashboard" element={<ProtectedRoute roles={['blood_bank_staff']}><StaffDashboard /></ProtectedRoute>} />
           <Route path="/staff/donors" element={<ProtectedRoute roles={['blood_bank_staff']}><DonorSearch /></ProtectedRoute>} />
           <Route path="/staff/inventory" element={<ProtectedRoute roles={['blood_bank_staff']}><InventoryView /></ProtectedRoute>} />
+          <Route path="/staff/wastage" element={<ProtectedRoute roles={['blood_bank_staff']}><WastageView /></ProtectedRoute>} />
+          <Route path="/staff/requests" element={<ProtectedRoute roles={['blood_bank_staff']}><RequestsView /></ProtectedRoute>} />
+
+          {/* Hospital Routes */}
+          <Route path="/hospital/dashboard" element={<ProtectedRoute roles={['hospital_admin']}><HospitalDashboard /></ProtectedRoute>} />
+
+          {/* Unauthorized */}
+          <Route path="/unauthorized" element={<Unauthorized />} />
 
           {/* Catch-all */}
           <Route path="/" element={<Navigate to={getDefaultRoute()} replace />} />

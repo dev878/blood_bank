@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { donationAPI } from '../../api';
+import * as donationAPI from '../../api/donation';
 
 export default function DonorHistory() {
   const [donations, setDonations] = useState([]);

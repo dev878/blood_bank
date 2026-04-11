@@ -31,7 +31,7 @@ async function recordDonation(req, res) {
 
     // Verify donor exists and is eligible
     const donorResult = await client.query(
-      'SELECT id, blood_type, status FROM donors WHERE id = $1',
+      'SELECT id, blood_type, status, gender FROM donors WHERE id = $1',
       [donor_id]
     );
 
@@ -47,6 +47,32 @@ async function recordDonation(req, res) {
       return res.status(400).json({ error: `Donor status is '${donor.status}', must be 'eligible' to donate.` });
     }
 
+    // Gender-specific hemoglobin validation (WHO guidelines)
+    // Male:   ≥ 13.0 g/dL
+    // Female: ≥ 12.5 g/dL
+    // Other/Unknown: ≥ 12.5 g/dL (conservative)
+    if (hemoglobin_reading) {
+      const hb = parseFloat(hemoglobin_reading);
+      const isMale = donor.gender && donor.gender.toLowerCase() === 'male';
+      const minHb = isMale ? 13.0 : 12.5;
+      if (hb < minHb) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: `Hemoglobin ${hb} g/dL is below the minimum threshold of ${minHb} g/dL for ${isMale ? 'male' : 'female'} donors. Donation cannot proceed.`,
+          min_hemoglobin: minHb,
+          donor_gender: donor.gender || 'Unknown',
+        });
+      }
+    }
+
+    // Get the staff's actual blood bank profile id
+    const bankRes = await client.query('SELECT id FROM blood_banks WHERE user_id = $1', [req.user.id]);
+    if (bankRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'Your Blood Bank profile was not found. Please contact an admin.' });
+    }
+    const staffBloodBankId = bankRes.rows[0].id;
+
     const actualDate = donation_date || new Date().toISOString().split('T')[0];
     const expiryDate = new Date(actualDate);
     expiryDate.setDate(expiryDate.getDate() + BLOOD_SHELF_LIFE_DAYS);
@@ -56,7 +82,7 @@ async function recordDonation(req, res) {
       `INSERT INTO donations (donor_id, blood_bank_id, blood_type, units, donation_type, donation_date, hemoglobin_reading, staff_notes, recorded_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING *`,
-      [donor_id, blood_bank_id || null, donor.blood_type, units, donation_type, actualDate, hemoglobin_reading || null, staff_notes || null, req.user.id]
+      [donor_id, staffBloodBankId, donor.blood_type, units, donation_type, actualDate, hemoglobin_reading || null, staff_notes || null, req.user.id]
     );
 
     const donation = donationResult.rows[0];
@@ -65,7 +91,7 @@ async function recordDonation(req, res) {
     await client.query(
       `INSERT INTO inventory (blood_bank_id, donation_id, blood_type, units_total, units_available, collection_date, expiry_date, status)
        VALUES ($1, $2, $3, $4, $5, $6, $7, 'available')`,
-      [blood_bank_id || null, donation.id, donor.blood_type, units, units, actualDate, expiryDate.toISOString().split('T')[0]]
+      [staffBloodBankId, donation.id, donor.blood_type, units, units, actualDate, expiryDate.toISOString().split('T')[0]]
     );
 
     // 3. Update donor's donation tracking

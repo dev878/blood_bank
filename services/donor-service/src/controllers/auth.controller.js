@@ -30,14 +30,35 @@ async function register(req, res) {
     // Only allow donor role for self-registration; staff/admin created by admin
     const userRole = role === 'blood_bank_staff' || role === 'hospital_admin' ? role : 'donor';
 
-    const result = await pool.query(
-      `INSERT INTO users (email, password_hash, role, full_name, phone)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, email, role, full_name, phone, created_at`,
-      [email, password_hash, userRole, full_name, phone || null]
-    );
+    const client = await pool.connect();
+    let user;
+    try {
+      await client.query('BEGIN');
+      const result = await client.query(
+        `INSERT INTO users (email, password_hash, role, full_name, phone)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, email, role, full_name, phone, created_at`,
+        [email, password_hash, userRole, full_name, phone || null]
+      );
+      user = result.rows[0];
 
-    const user = result.rows[0];
+      // Auto-provision blood bank for staff
+      if (userRole === 'blood_bank_staff') {
+        const defaultBankName = `${full_name.split(' ')[0]}'s Blood Bank`;
+        await client.query(
+          `INSERT INTO blood_banks (user_id, name, address) VALUES ($1, $2, 'Pending Setup')`,
+          [user.id, defaultBankName]
+        );
+      }
+
+      await client.query('COMMIT');
+    } catch (e) {
+      await client.query('ROLLBACK');
+      throw e;
+    } finally {
+      client.release();
+    }
+
     const token = jwt.sign(
       { id: user.id, email: user.email, role: user.role },
       JWT_SECRET,
@@ -117,4 +138,39 @@ async function me(req, res) {
   }
 }
 
-module.exports = { register, login, me };
+/**
+ * PATCH /api/auth/update-bank
+ * Blood bank staff can update their auto-provisioned bank profile with real details.
+ */
+async function updateBank(req, res) {
+  try {
+    if (req.user.role !== 'blood_bank_staff') {
+      return res.status(403).json({ error: 'Only blood bank staff can update bank profiles.' });
+    }
+
+    const { name, address, license_number } = req.body;
+
+    if (!name || !address) {
+      return res.status(400).json({ error: 'Bank name and address are required.' });
+    }
+
+    const result = await pool.query(
+      `UPDATE blood_banks 
+       SET name = $1, address = $2, license_number = $3, updated_at = NOW()
+       WHERE user_id = $4
+       RETURNING *`,
+      [name, address, license_number || null, req.user.id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Blood bank profile not found.' });
+    }
+
+    res.json({ bank: result.rows[0], message: 'Blood bank profile updated.' });
+  } catch (err) {
+    console.error('Update bank error:', err);
+    res.status(500).json({ error: 'Failed to update blood bank profile.' });
+  }
+}
+
+module.exports = { register, login, me, updateBank };

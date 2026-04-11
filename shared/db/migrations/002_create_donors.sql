@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS donors (
   id                  SERIAL PRIMARY KEY,
   user_id             INTEGER UNIQUE NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   blood_type          VARCHAR(5) NOT NULL CHECK (blood_type IN ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-')),
+  gender              VARCHAR(20),
   date_of_birth       DATE NOT NULL,
   address             TEXT,
   status              donor_status NOT NULL DEFAULT 'pending_review',

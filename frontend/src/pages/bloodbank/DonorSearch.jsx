@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { donorAPI } from '../../api';
+import * as donorAPI from '../../api/donor';
 
 export default function DonorSearch() {
   const [donors, setDonors] = useState([]);
@@ -24,8 +24,8 @@ export default function DonorSearch() {
       if (bloodFilter) params.blood_type = bloodFilter;
       if (statusFilter) params.status = statusFilter;
 
-      const { data } = await donorAPI.listDonors(params);
-      setDonors(data.donors);
+      const res = await donorAPI.listDonors(params);
+      setDonors(res.donors);
     } catch (err) {
       console.error('Failed to fetch donors:', err);
     } finally {
@@ -38,7 +38,7 @@ export default function DonorSearch() {
     setStaffNotes(donor.staff_notes || '');
     setDeferralReason('');
     try {
-      const { data } = await donorAPI.checkEligibility(donor.id);
+      const data = await donorAPI.checkEligibility(donor.id);
       setEligibility(data);
     } catch {
       setEligibility(null);

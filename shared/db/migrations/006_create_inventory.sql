@@ -6,8 +6,8 @@ CREATE TYPE inventory_status AS ENUM ('available', 'reserved', 'dispatched', 'ex
 
 CREATE TABLE IF NOT EXISTS inventory (
   id                SERIAL PRIMARY KEY,
-  blood_bank_id     INTEGER REFERENCES blood_banks(id),
-  donation_id       INTEGER REFERENCES donations(id),
+  blood_bank_id     INTEGER REFERENCES blood_banks(id) ON DELETE CASCADE,
+  donation_id       INTEGER REFERENCES donations(id) ON DELETE CASCADE,
   blood_type        VARCHAR(5) NOT NULL,
   units_total       NUMERIC(4,2) NOT NULL DEFAULT 1.00,
   units_available   NUMERIC(4,2) NOT NULL DEFAULT 1.00,
