@@ -8,6 +8,11 @@
     "frontend"
   ],
   "scripts": {
+    "start": "concurrently \"npm run start:donor\" \"npm run start:inventory\" \"npm run start:request\" \"npm run start:notification\" \"node gateway.js\"",
+    "start:donor": "cd services/donor-service && node src/index.js",
+    "start:inventory": "cd services/inventory-service && node src/index.js",
+    "start:request": "cd services/request-service && node src/index.js",
+    "start:notification": "cd services/notification-service && node src/index.js",
     "dev:donor": "cd services/donor-service && npm run dev",
     "dev:inventory": "cd services/inventory-service && npm run dev",
     "dev:request": "cd services/request-service && npm run dev",
@@ -25,5 +30,10 @@
   "license": "MIT",
   "devDependencies": {
     "concurrently": "^9.2.1"
+  },
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.2.1",
+    "http-proxy-middleware": "^3.0.5"
   }
 }
