@@ -20,7 +20,7 @@ export default function CompleteProfile() {
     setLoading(true);
 
     try {
-      await donorAPI.createProfile({
+      await donorAPI.createDonor({
         blood_type: bloodType,
         date_of_birth: dateOfBirth,
         gender,
@@ -28,7 +28,11 @@ export default function CompleteProfile() {
       });
       navigate('/donor/profile');
     } catch (err) {
-      setError(err.response?.data?.error || 'Profile creation failed.');
+      if (err.response?.status === 409) {
+        navigate('/donor/profile');
+      } else {
+        setError(err.response?.data?.error || 'Profile creation failed.');
+      }
     } finally {
       setLoading(false);
     }
