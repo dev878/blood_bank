@@ -8,13 +8,22 @@ const PassportView = () => {
   const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [profileMissing, setProfileMissing] = useState(false);
 
   useEffect(() => {
     const fetchPassport = async () => {
       try {
-        const res = await donorAPI.getHealthPassport(user.donor_id || user.id);
-        setData(res.data);
+        // Step 1: Get the donor profile to get the real donors.id
+        const profileRes = await donorAPI.getMyProfile();
+        const donorId = profileRes.donor.id;
+
+        // Step 2: Use donor.id (donors table pk) to fetch passport
+        const res = await donorAPI.getHealthPassport(donorId);
+        setData(res);
       } catch (err) {
+        if (err.response?.status === 404) {
+          setProfileMissing(true);
+        }
         console.error(err);
       } finally {
         setLoading(false);
@@ -24,7 +33,7 @@ const PassportView = () => {
   }, [user]);
 
   if (loading) return <div>Loading Health Passport...</div>;
-  if (!data) return (
+  if (profileMissing || !data) return (
     <div className="auth-container">
       <div className="auth-card" style={{ textAlign: 'center' }}>
         <div className="auth-header">
