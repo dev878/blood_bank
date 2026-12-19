@@ -1,17 +1,39 @@
+const crypto = require('crypto');
 const express = require('express');
 const router = express.Router();
 const ctrl = require('../controllers/notification.controller');
 const { verifyToken } = require('../../../../shared/middleware/auth.middleware');
+const { resolveInternalSecret } = require('../../../../shared/utils/notify');
 
-// Internal send endpoint — called by other services using the internal secret
-// No JWT required; protected by INTERNAL_SECRET header instead
-router.post('/send', (req, res, next) => {
-  const secret = req.headers['x-internal-secret'];
-  if (secret !== process.env.INTERNAL_SECRET) {
+/**
+ * Constant-time verification of the internal service-to-service header.
+ * Rejects empty/unconfigured secrets rather than allowing `undefined === undefined`.
+ */
+function verifyInternalSecret(req, res, next) {
+  const expected = resolveInternalSecret();
+  const provided = typeof req.headers['x-internal-secret'] === 'string'
+    ? req.headers['x-internal-secret']
+    : '';
+
+  if (!expected || !provided) {
     return res.status(403).json({ error: 'Forbidden: invalid internal secret' });
   }
+
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const providedBuf = Buffer.from(provided, 'utf8');
+
+  if (
+    expectedBuf.length !== providedBuf.length ||
+    !crypto.timingSafeEqual(expectedBuf, providedBuf)
+  ) {
+    return res.status(403).json({ error: 'Forbidden: invalid internal secret' });
+  }
+
   next();
-}, ctrl.send);
+}
+
+// Internal send endpoint — called only by sibling services
+router.post('/send', verifyInternalSecret, ctrl.send);
 
 // User-facing routes — require JWT
 router.use(verifyToken);
@@ -22,3 +44,4 @@ router.patch('/:id/read', ctrl.markRead);
 router.delete('/:id', ctrl.remove);
 
 module.exports = router;
+module.exports.verifyInternalSecret = verifyInternalSecret;

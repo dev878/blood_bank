@@ -1,6 +1,7 @@
 const pool = require('../../../../shared/db/pool');
 const { checkEligibility } = require('../../../../shared/utils/eligibility.utils');
 const notify = require('../../../../shared/utils/notify');
+const { parsePositiveInt, VALID_BLOOD_TYPES } = require('../../../../shared/utils/validators');
 
 /**
  * POST /api/donors
@@ -15,9 +16,8 @@ async function createDonor(req, res) {
       return res.status(400).json({ error: 'blood_type, gender, and date_of_birth are required.' });
     }
 
-    const validBloodTypes = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-    if (!validBloodTypes.includes(blood_type)) {
-      return res.status(400).json({ error: 'Invalid blood type.', valid: validBloodTypes });
+    if (!VALID_BLOOD_TYPES.includes(blood_type)) {
+      return res.status(400).json({ error: 'Invalid blood type.', valid: VALID_BLOOD_TYPES });
     }
 
     // Check if donor profile already exists
@@ -46,7 +46,10 @@ async function createDonor(req, res) {
  */
 async function getDonor(req, res) {
   try {
-    const donorId = parseInt(req.params.id);
+    const donorId = parsePositiveInt(req.params.id);
+    if (!donorId) {
+      return res.status(400).json({ error: 'Invalid donor ID.' });
+    }
 
     const result = await pool.query(
       `SELECT d.*, u.email, u.full_name, u.phone
@@ -151,7 +154,10 @@ async function listDonors(req, res) {
  */
 async function getEligibility(req, res) {
   try {
-    const donorId = parseInt(req.params.id);
+    const donorId = parsePositiveInt(req.params.id);
+    if (!donorId) {
+      return res.status(400).json({ error: 'Invalid donor ID.' });
+    }
 
     const result = await pool.query(
       'SELECT id, user_id, blood_type, status, last_donation_date, next_eligible_date, deferral_reason FROM donors WHERE id = $1',
@@ -207,7 +213,10 @@ async function getEligibility(req, res) {
  */
 async function approveDonor(req, res) {
   try {
-    const donorId = parseInt(req.params.id);
+    const donorId = parsePositiveInt(req.params.id);
+    if (!donorId) {
+      return res.status(400).json({ error: 'Invalid donor ID.' });
+    }
 
     const result = await pool.query(
       `UPDATE donors
@@ -245,7 +254,10 @@ async function approveDonor(req, res) {
  */
 async function deferDonor(req, res) {
   try {
-    const donorId = parseInt(req.params.id);
+    const donorId = parsePositiveInt(req.params.id);
+    if (!donorId) {
+      return res.status(400).json({ error: 'Invalid donor ID.' });
+    }
     const { deferral_reason } = req.body;
 
     if (!deferral_reason || deferral_reason.trim().length === 0) {
@@ -288,7 +300,10 @@ async function deferDonor(req, res) {
  */
 async function updateStaffNotes(req, res) {
   try {
-    const donorId = parseInt(req.params.id);
+    const donorId = parsePositiveInt(req.params.id);
+    if (!donorId) {
+      return res.status(400).json({ error: 'Invalid donor ID.' });
+    }
     const { staff_notes } = req.body;
 
     const result = await pool.query(
@@ -313,16 +328,19 @@ async function updateStaffNotes(req, res) {
  */
 async function rateDonor(req, res) {
   try {
-    const { id } = req.params;
-    const { rating } = req.body;
+    const donorId = parsePositiveInt(req.params.id);
+    if (!donorId) {
+      return res.status(400).json({ error: 'Invalid donor ID.' });
+    }
+    const rating = parsePositiveInt(req.body?.rating);
 
-    if (rating < 1 || rating > 5) {
-      return res.status(400).json({ error: 'Rating must be between 1 and 5.' });
+    if (!rating || rating < 1 || rating > 5) {
+      return res.status(400).json({ error: 'Rating must be an integer between 1 and 5.' });
     }
 
     const result = await pool.query(
       `UPDATE donors SET staff_rating = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
-      [rating, id]
+      [rating, donorId]
     );
 
     if (result.rows.length === 0) {
@@ -343,7 +361,10 @@ async function rateDonor(req, res) {
 async function addDoctorVisit(req, res) {
   const client = await pool.connect();
   try {
-    const { id: donorId } = req.params;
+    const donorId = parsePositiveInt(req.params.id);
+    if (!donorId) {
+      return res.status(400).json({ error: 'Invalid donor ID.' });
+    }
     const { doctor_name, diagnosis_notes, prescriptions } = req.body;
     const userId = req.user.id;
 

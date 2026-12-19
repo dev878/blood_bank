@@ -1,4 +1,5 @@
 const pool = require('../../../../shared/db/pool');
+const { parsePositiveInt } = require('../../../../shared/utils/validators');
 
 /**
  * GET /api/inventory
@@ -77,12 +78,17 @@ async function getAvailability(req, res) {
  */
 async function getInventoryItem(req, res) {
   try {
+    const itemId = parsePositiveInt(req.params.id);
+    if (!itemId) {
+      return res.status(400).json({ error: 'Invalid inventory ID.' });
+    }
+
     const result = await pool.query(
       `SELECT i.*, d.donor_id, d.donation_date
        FROM inventory i
        LEFT JOIN donations d ON i.donation_id = d.id
        WHERE i.id = $1`,
-      [req.params.id]
+      [itemId]
     );
 
     if (result.rows.length === 0) {

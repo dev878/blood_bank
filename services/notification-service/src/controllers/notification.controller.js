@@ -1,4 +1,5 @@
 const pool = require('../../../../shared/db/pool');
+const { parsePositiveInt, clampLimit } = require('../../../../shared/utils/validators');
 
 /**
  * POST /api/notifications/send
@@ -43,7 +44,7 @@ exports.list = async (req, res, next) => {
       query += ` AND read = false`;
     }
 
-    params.push(parseInt(limit));
+    params.push(clampLimit(limit, 20, 100));
     query += ` ORDER BY created_at DESC LIMIT $${params.length}`;
 
     const result = await pool.query(query, params);
@@ -69,11 +70,16 @@ exports.list = async (req, res, next) => {
  */
 exports.markRead = async (req, res, next) => {
   try {
+    const notificationId = parsePositiveInt(req.params.id);
+    if (!notificationId) {
+      return res.status(400).json({ error: 'Invalid notification ID' });
+    }
+
     const result = await pool.query(
       `UPDATE notifications SET read = true, read_at = NOW()
        WHERE id = $1 AND user_id = $2
        RETURNING *`,
-      [req.params.id, req.user.id]
+      [notificationId, req.user.id]
     );
 
     if (result.rows.length === 0) {
@@ -110,9 +116,14 @@ exports.markAllRead = async (req, res, next) => {
  */
 exports.remove = async (req, res, next) => {
   try {
+    const notificationId = parsePositiveInt(req.params.id);
+    if (!notificationId) {
+      return res.status(400).json({ error: 'Invalid notification ID' });
+    }
+
     const result = await pool.query(
       `DELETE FROM notifications WHERE id = $1 AND user_id = $2 RETURNING id`,
-      [req.params.id, req.user.id]
+      [notificationId, req.user.id]
     );
 
     if (result.rows.length === 0) {

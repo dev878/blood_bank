@@ -1,13 +1,23 @@
 const pool = require('../../../../shared/db/pool');
 const notify = require('../../../../shared/utils/notify');
+const { parsePositiveInt, VALID_BLOOD_TYPES } = require('../../../../shared/utils/validators');
 
 exports.createRequest = async (req, res, next) => {
   try {
     const { urgency, patient_name, patient_gender, diagnosis, required_by, notes } = req.body;
-    let requests = req.body.requests; // Array of { blood_group, units_required }
+    const requests = req.body.requests; // Array of { blood_group, units_required }
 
     if (!Array.isArray(requests) || requests.length === 0) {
       return res.status(400).json({ error: 'Requests array is required' });
+    }
+    for (const reqData of requests) {
+      if (!VALID_BLOOD_TYPES.includes(reqData?.blood_group)) {
+        return res.status(400).json({ error: `Invalid blood_group: ${reqData?.blood_group}` });
+      }
+      const unitsRequired = parsePositiveInt(reqData?.units_required);
+      if (!unitsRequired || unitsRequired > 50) {
+        return res.status(400).json({ error: 'units_required must be an integer between 1 and 50' });
+      }
     }
 
     const hospitalQuery = await pool.query('SELECT id FROM hospitals WHERE user_id = $1', [req.user.id]);
@@ -87,11 +97,14 @@ exports.getAllRequests = async (req, res, next) => {
 exports.fulfillRequest = async (req, res, next) => {
   const client = await pool.connect();
   try {
-    const { id } = req.params;
-    const { units_provided } = req.body;
-    
-    if (!units_provided || units_provided <= 0) {
-      return res.status(400).json({ error: 'Must provide a valid number of units' });
+    const requestId = parsePositiveInt(req.params.id);
+    const unitsToProvide = parsePositiveInt(req.body?.units_provided);
+
+    if (!requestId) {
+      return res.status(400).json({ error: 'Invalid request ID' });
+    }
+    if (!unitsToProvide) {
+      return res.status(400).json({ error: 'Must provide a valid positive integer number of units' });
     }
 
     await client.query('BEGIN');
@@ -105,7 +118,7 @@ exports.fulfillRequest = async (req, res, next) => {
     const bloodBankId = bankRes.rows[0].id;
 
     // 2. Lock the request row
-    const reqRes = await client.query('SELECT * FROM blood_requests WHERE id = $1 FOR UPDATE', [id]);
+    const reqRes = await client.query('SELECT * FROM blood_requests WHERE id = $1 FOR UPDATE', [requestId]);
     if (reqRes.rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'Request not found' });
@@ -113,7 +126,6 @@ exports.fulfillRequest = async (req, res, next) => {
 
     const bloodReq = reqRes.rows[0];
     const { blood_group, units_fulfilled, units_required } = bloodReq;
-    const unitsToProvide = parseInt(units_provided);
 
     if (Number(units_fulfilled) + unitsToProvide > Number(units_required)) {
       await client.query('ROLLBACK');
@@ -155,7 +167,7 @@ exports.fulfillRequest = async (req, res, next) => {
       // Audit trail table insert
       await client.query(
         'INSERT INTO dispatch_logs (request_id, blood_bank_id, inventory_id, units_dispatched, dispatched_by) VALUES ($1, $2, $3, $4, $5)',
-        [id, bloodBankId, row.id, unitsTaken, req.user.id]
+        [requestId, bloodBankId, row.id, unitsTaken, req.user.id]
       );
 
       remainingToFulfill -= unitsTaken;
@@ -176,7 +188,7 @@ exports.fulfillRequest = async (req, res, next) => {
       WHERE id = $3 
       RETURNING *
     `;
-    const updated = await client.query(updateQuery, [newFulfilled, newReqStatus, id]);
+    const updated = await client.query(updateQuery, [newFulfilled, newReqStatus, requestId]);
 
     await client.query('COMMIT');
 
@@ -196,7 +208,7 @@ exports.fulfillRequest = async (req, res, next) => {
         message: isFull
           ? `Your request for ${units_required} unit(s) of ${blood_group} has been fully fulfilled.`
           : `${unitsToProvide} unit(s) of ${blood_group} dispatched. ${Number(units_required) - newFulfilled} unit(s) still pending.`,
-        meta: { request_id: id, blood_group, units_provided: unitsToProvide, status: newReqStatus },
+        meta: { request_id: requestId, blood_group, units_provided: unitsToProvide, status: newReqStatus },
       });
     }
 

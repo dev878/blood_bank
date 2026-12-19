@@ -128,3 +128,22 @@ npm run dev:frontend       # React frontend on :5173
 | `donor` | Register, manage profile, view donation history, check eligibility, view health passport |
 | `blood_bank_staff` | Manage donors, record donations, manage inventory, fulfill requests, view wastage |
 | `hospital_admin` | Register hospital, submit blood requests, track request status |
+
+---
+
+## 🧪 Testing & Verification
+
+```bash
+# Run unit & security regression tests (Node native test runner)
+npm test
+
+# Build frontend production bundle
+npm run build:frontend
+```
+
+## 🛡️ Production Security & Deployment
+
+- **Gateway (`gateway.js`)**: Enforces `ALLOWED_ORIGINS` CORS allowlist, strips client-supplied `x-internal-secret`, rate-limits `/api/auth/login` and `/api/auth/register` (30 requests / 15 min per IP), caps request body size at 1 MiB, and forwards `SIGINT`/`SIGTERM` cleanly to child services.
+- **Fail-Closed Secrets**: `NODE_ENV=production` requires a non-placeholder `JWT_SECRET` (`>= 16` chars) and `DATABASE_URL`; `/api/notifications/send` validates `INTERNAL_SECRET` via `crypto.timingSafeEqual`.
+- **Docker**: Multi-workspace container image defined in [`Dockerfile`](./Dockerfile) exposing `:10000` with `/health` check.
+- **CI**: GitHub Actions workflow in [`.github/workflows/ci.yml`](./.github/workflows/ci.yml) runs `npm test` and `npm run build:frontend` on every push and PR.

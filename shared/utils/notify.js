@@ -1,17 +1,22 @@
 /**
  * notify.js — shared helper used by donor-service, inventory-service, and request-service
  * to fire-and-forget notifications to the notification-service over HTTP.
- *
- * Usage:
- *   const notify = require('../../../../shared/utils/notify');
- *   await notify({ user_id, type, title, message, meta });
  */
 
 const http = require('http');
 require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env') });
 
-const NOTIFICATION_URL = `http://localhost:${process.env.NOTIFICATION_SERVICE_PORT || 3004}/api/notifications/send`;
-const INTERNAL_SECRET = process.env.INTERNAL_SECRET || 'bloodbridge-internal-secret';
+/**
+ * Resolve internal service-to-service shared secret.
+ * Never falls back to a hardcoded string in production.
+ * @returns {string|null}
+ */
+function resolveInternalSecret() {
+  const configured = (process.env.INTERNAL_SECRET || '').trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'production') return null;
+  return 'dev_internal_secret_local_only';
+}
 
 /**
  * @param {object} payload
@@ -23,24 +28,38 @@ const INTERNAL_SECRET = process.env.INTERNAL_SECRET || 'bloodbridge-internal-sec
  */
 function notify(payload) {
   return new Promise((resolve) => {
+    const internalSecret = resolveInternalSecret();
+    if (!internalSecret) {
+      console.warn('[notify] Skipping notification: INTERNAL_SECRET is not configured.');
+      resolve();
+      return;
+    }
+
+    const notificationUrl = `http://localhost:${process.env.NOTIFICATION_SERVICE_PORT || 3004}/api/notifications/send`;
     const body = JSON.stringify(payload);
+    const url = new URL(notificationUrl);
 
     const options = {
+      hostname: url.hostname,
+      port: url.port,
+      path: url.pathname,
       method: 'POST',
+      timeout: 5000,
       headers: {
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(body),
-        'x-internal-secret': INTERNAL_SECRET,
+        'x-internal-secret': internalSecret,
       },
     };
 
-    const url = new URL(NOTIFICATION_URL);
-    options.hostname = url.hostname;
-    options.port = url.port;
-    options.path = url.pathname;
-
     const req = http.request(options, (res) => {
-      res.resume(); // drain the response and resolve
+      res.resume();
+      resolve();
+    });
+
+    req.on('timeout', () => {
+      req.destroy();
+      console.warn('[notify] Request to notification-service timed out');
       resolve();
     });
 
@@ -56,3 +75,4 @@ function notify(payload) {
 }
 
 module.exports = notify;
+module.exports.resolveInternalSecret = resolveInternalSecret;

@@ -1,8 +1,15 @@
 node_modules/
 .env
+.env.*
+!.env.example
 dist/
 .DS_Store
 *.log
 coverage/
 task.md
 files/
+.vercel/
+*_dump*.txt
+deep_audit*.txt
+output*.json
+res*.json

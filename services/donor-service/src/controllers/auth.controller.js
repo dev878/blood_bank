@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const pool = require('../../../../shared/db/pool');
 const { JWT_SECRET } = require('../../../../shared/middleware/auth.middleware');
+const { isValidEmail, VALID_ROLES } = require('../../../../shared/utils/validators');
 
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
 
@@ -12,12 +13,25 @@ const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d';
 async function register(req, res) {
   try {
     const { email, password, full_name, phone, role, abha_id } = req.body;
+    const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const trimmedName = typeof full_name === 'string' ? full_name.trim() : '';
 
-    if (!email || !password || !full_name) {
+    if (!normalizedEmail || !password || !trimmedName) {
       return res.status(400).json({ error: 'Email, password, and full_name are required.' });
     }
+    if (!isValidEmail(normalizedEmail)) {
+      return res.status(400).json({ error: 'Please provide a valid email address.' });
+    }
+    if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
+      return res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
+    }
 
-    if (role === 'donor') {
+    const userRole = role || 'donor';
+    if (!VALID_ROLES.includes(userRole)) {
+      return res.status(400).json({ error: 'Invalid role specified.' });
+    }
+
+    if (userRole === 'donor') {
       if (!abha_id) {
         return res.status(400).json({ error: 'ABHA ID is required for donors.' });
       }
@@ -27,7 +41,7 @@ async function register(req, res) {
     }
 
     // Check if user already exists
-    const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+    const existing = await pool.query('SELECT id FROM users WHERE LOWER(email) = $1', [normalizedEmail]);
     if (existing.rows.length > 0) {
       return res.status(409).json({ error: 'Email already registered.' });
     }
@@ -35,9 +49,6 @@ async function register(req, res) {
     // Hash password
     const salt = await bcrypt.genSalt(12);
     const password_hash = await bcrypt.hash(password, salt);
-
-    // Only allow donor role for self-registration; staff/admin created by admin
-    const userRole = role === 'blood_bank_staff' || role === 'hospital_admin' ? role : 'donor';
 
     const client = await pool.connect();
     let user;
@@ -47,13 +58,13 @@ async function register(req, res) {
         `INSERT INTO users (email, password_hash, role, full_name, phone, abha_id)
          VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING id, email, role, full_name, phone, abha_id, created_at`,
-        [email, password_hash, userRole, full_name, phone || null, abha_id || null]
+        [normalizedEmail, password_hash, userRole, trimmedName, phone || null, abha_id || null]
       );
       user = result.rows[0];
 
-      // Auto-provision blood bank for staff
+      // Auto-provision blood bank profile for blood_bank_staff accounts
       if (userRole === 'blood_bank_staff') {
-        const defaultBankName = `${full_name.split(' ')[0]}'s Blood Bank`;
+        const defaultBankName = `${trimmedName.split(/\s+/)[0]}'s Blood Bank`;
         await client.query(
           `INSERT INTO blood_banks (user_id, name, address) VALUES ($1, $2, 'Pending Setup')`,
           [user.id, defaultBankName]
@@ -88,14 +99,15 @@ async function register(req, res) {
 async function login(req, res) {
   try {
     const { email, password } = req.body;
+    const identifier = typeof email === 'string' ? email.trim() : '';
 
-    if (!email || !password) {
+    if (!identifier || typeof password !== 'string' || !password) {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
 
     const result = await pool.query(
-      'SELECT id, email, password_hash, role, full_name, phone, abha_id FROM users WHERE email = $1 OR abha_id = $1',
-      [email]
+      'SELECT id, email, password_hash, role, full_name, phone, abha_id FROM users WHERE LOWER(email) = LOWER($1) OR abha_id = $1',
+      [identifier]
     );
 
     if (result.rows.length === 0) {

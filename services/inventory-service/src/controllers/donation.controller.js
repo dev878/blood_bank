@@ -1,5 +1,6 @@
 const pool = require('../../../../shared/db/pool');
 const { calculateNextEligibleDate } = require('../../../../shared/utils/eligibility.utils');
+const { parsePositiveInt, clampLimit } = require('../../../../shared/utils/validators');
 
 const BLOOD_SHELF_LIFE_DAYS = 42; // CPDA-1 whole blood
 
@@ -23,8 +24,13 @@ async function recordDonation(req, res) {
       staff_notes,
     } = req.body;
 
-    if (!donor_id) {
-      return res.status(400).json({ error: 'donor_id is required.' });
+    const parsedDonorId = parsePositiveInt(donor_id);
+    const parsedUnits = parsePositiveInt(units);
+    if (!parsedDonorId) {
+      return res.status(400).json({ error: 'Valid positive donor_id is required.' });
+    }
+    if (!parsedUnits || parsedUnits > 10) {
+      return res.status(400).json({ error: 'units must be an integer between 1 and 10.' });
     }
 
     await client.query('BEGIN');
@@ -32,7 +38,7 @@ async function recordDonation(req, res) {
     // Verify donor exists and is eligible
     const donorResult = await client.query(
       'SELECT id, blood_type, status, gender FROM donors WHERE id = $1',
-      [donor_id]
+      [parsedDonorId]
     );
 
     if (donorResult.rows.length === 0) {
@@ -82,7 +88,7 @@ async function recordDonation(req, res) {
       `INSERT INTO donations (donor_id, blood_bank_id, blood_type, units, donation_type, donation_date, hemoglobin_reading, staff_notes, recorded_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING *`,
-      [donor_id, staffBloodBankId, donor.blood_type, units, donation_type, actualDate, hemoglobin_reading || null, staff_notes || null, req.user.id]
+      [parsedDonorId, staffBloodBankId, donor.blood_type, parsedUnits, donation_type, actualDate, hemoglobin_reading || null, staff_notes || null, req.user.id]
     );
 
     const donation = donationResult.rows[0];
@@ -91,7 +97,7 @@ async function recordDonation(req, res) {
     await client.query(
       `INSERT INTO inventory (blood_bank_id, donation_id, blood_type, units_total, units_available, collection_date, expiry_date, status)
        VALUES ($1, $2, $3, $4, $5, $6, $7, 'available')`,
-      [staffBloodBankId, donation.id, donor.blood_type, units, units, actualDate, expiryDate.toISOString().split('T')[0]]
+      [staffBloodBankId, donation.id, donor.blood_type, parsedUnits, parsedUnits, actualDate, expiryDate.toISOString().split('T')[0]]
     );
 
     // 3. Update donor's donation tracking
@@ -103,7 +109,7 @@ async function recordDonation(req, res) {
            total_donations = total_donations + 1,
            updated_at = NOW()
        WHERE id = $1`,
-      [donor_id, actualDate, nextEligible.toISOString().split('T')[0]]
+      [parsedDonorId, actualDate, nextEligible.toISOString().split('T')[0]]
     );
 
     await client.query('COMMIT');
@@ -147,7 +153,11 @@ async function listDonations(req, res) {
       params.push(donorResult.rows[0].id);
       query += ` AND d.donor_id = $${params.length}`;
     } else if (donor_id) {
-      params.push(donor_id);
+      const parsedFilterDonorId = parsePositiveInt(donor_id);
+      if (!parsedFilterDonorId) {
+        return res.status(400).json({ error: 'Invalid donor_id filter.' });
+      }
+      params.push(parsedFilterDonorId);
       query += ` AND d.donor_id = $${params.length}`;
     }
 
@@ -156,7 +166,7 @@ async function listDonations(req, res) {
       query += ` AND d.blood_type = $${params.length}`;
     }
 
-    params.push(parseInt(limit));
+    params.push(clampLimit(limit, 50, 100));
     query += ` ORDER BY d.donation_date DESC LIMIT $${params.length}`;
 
     const result = await pool.query(query, params);
@@ -173,20 +183,34 @@ async function listDonations(req, res) {
  */
 async function getDonation(req, res) {
   try {
+    const donationId = parsePositiveInt(req.params.id);
+    if (!donationId) {
+      return res.status(400).json({ error: 'Invalid donation ID.' });
+    }
+
     const result = await pool.query(
-      `SELECT d.*, u.full_name as donor_name
+      `SELECT d.*, dn.user_id AS donor_user_id, u.full_name as donor_name
        FROM donations d
        JOIN donors dn ON d.donor_id = dn.id
        JOIN users u ON dn.user_id = u.id
        WHERE d.id = $1`,
-      [req.params.id]
+      [donationId]
     );
 
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Donation not found.' });
     }
 
-    res.json({ donation: result.rows[0] });
+    const donation = result.rows[0];
+    if (req.user.role === 'donor') {
+      if (donation.donor_user_id !== req.user.id) {
+        return res.status(403).json({ error: 'Forbidden. Cannot view other donors\' donations.' });
+      }
+      delete donation.staff_notes;
+    }
+    delete donation.donor_user_id;
+
+    res.json({ donation });
   } catch (err) {
     console.error('Get donation error:', err);
     res.status(500).json({ error: 'Failed to fetch donation.' });

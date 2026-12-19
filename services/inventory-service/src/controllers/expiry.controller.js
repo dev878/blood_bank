@@ -1,4 +1,5 @@
 const pool = require('../../../../shared/db/pool');
+const { parsePositiveInt } = require('../../../../shared/utils/validators');
 
 /**
  * Expiry alert scanner — finds inventory expiring within 7 days.
@@ -51,7 +52,10 @@ async function getExpiringInventory(req, res) {
 async function discardInventory(req, res) {
   const client = await pool.connect();
   try {
-    const inventoryId = parseInt(req.params.id);
+    const inventoryId = parsePositiveInt(req.params.id);
+    if (!inventoryId) {
+      return res.status(400).json({ error: 'Invalid inventory ID.' });
+    }
     const { reason } = req.body;
 
     if (!reason || reason.trim().length === 0) {

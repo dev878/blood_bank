@@ -1,4 +1,5 @@
 const pool = require('../../../../shared/db/pool');
+const { parsePositiveInt } = require('../../../../shared/utils/validators');
 
 /**
  * GET /api/donors/:id/health-passport
@@ -6,7 +7,10 @@ const pool = require('../../../../shared/db/pool');
  */
 async function getHealthPassport(req, res) {
   try {
-    const donorId = parseInt(req.params.id);
+    const donorId = parsePositiveInt(req.params.id);
+    if (!donorId) {
+      return res.status(400).json({ error: 'Invalid donor ID.' });
+    }
 
     // Get donor info
     const donorResult = await pool.query(

@@ -8,8 +8,9 @@ const inventoryRoutes = require('./routes/inventory.routes');
 const app = express();
 const PORT = process.env.INVENTORY_SERVICE_PORT || 3002;
 
+app.disable('x-powered-by');
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '100kb' }));
 
 app.use((req, res, next) => {
   console.log(`[${new Date().toISOString()}] ${req.method} ${req.path}`);
@@ -28,8 +29,10 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'Internal server error' });
 });
 
-app.listen(PORT, () => {
-  console.log(`Inventory service running on port ${PORT}`);
-});
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`Inventory service running on port ${PORT}`);
+  });
+}
 
 module.exports = app;

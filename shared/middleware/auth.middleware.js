@@ -6,7 +6,34 @@
 const jwt = require('jsonwebtoken');
 require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env') });
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dev_secret_change_me';
+const INSECURE_PLACEHOLDERS = new Set([
+  'dev_secret_change_me',
+  'your_jwt_secret_here_change_in_production',
+  'your_jwt_secret',
+]);
+
+/**
+ * Resolve JWT signing/verification secret safely.
+ * Fails closed in production if missing or left as a known placeholder.
+ * @returns {string}
+ */
+function resolveJwtSecret() {
+  const configured = (process.env.JWT_SECRET || '').trim();
+  const isProd = process.env.NODE_ENV === 'production';
+
+  if (isProd) {
+    if (!configured || INSECURE_PLACEHOLDERS.has(configured) || configured.length < 16) {
+      throw new Error(
+        'FATAL: JWT_SECRET must be set to a strong secret (>= 16 chars) when NODE_ENV=production.'
+      );
+    }
+    return configured;
+  }
+
+  return configured || 'dev_secret_local_only';
+}
+
+const JWT_SECRET = resolveJwtSecret();
 
 /**
  * Verify JWT token from Authorization header.
@@ -19,7 +46,10 @@ function verifyToken(req, res, next) {
     return res.status(401).json({ error: 'Access denied. No token provided.' });
   }
 
-  const token = authHeader.split(' ')[1];
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    return res.status(401).json({ error: 'Access denied. No token provided.' });
+  }
 
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
@@ -47,8 +77,6 @@ function requireRole(...roles) {
     if (!roles.includes(req.user.role)) {
       return res.status(403).json({
         error: 'Forbidden. Insufficient permissions.',
-        required: roles,
-        current: req.user.role,
       });
     }
 
@@ -56,4 +84,4 @@ function requireRole(...roles) {
   };
 }
 
-module.exports = { verifyToken, requireRole, JWT_SECRET };
+module.exports = { verifyToken, requireRole, JWT_SECRET, resolveJwtSecret };
