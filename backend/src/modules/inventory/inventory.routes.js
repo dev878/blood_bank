@@ -12,6 +12,7 @@ router.get('/expiring', requireRole('blood_bank_staff'), expiryCtrl.getExpiringI
 router.get('/wastage', requireRole('blood_bank_staff'), expiryCtrl.getWastageLog);
 router.get('/availability', requireRole('blood_bank_staff', 'hospital_admin'), ctrl.getAvailability);
 router.get('/:id', requireRole('blood_bank_staff'), ctrl.getInventoryItem);
+router.patch('/:id/tti', requireRole('blood_bank_staff'), ctrl.updateTtiStatus);
 router.patch('/:id/discard', requireRole('blood_bank_staff'), expiryCtrl.discardInventory);
 
 module.exports = router;

@@ -3,7 +3,22 @@ const VALID_ROLES = ['donor', 'blood_bank_staff', 'hospital_admin'];
 const VALID_URGENCY_LEVELS = ['routine', 'urgent', 'critical'];
 const VALID_DONATION_TYPES = ['voluntary', 'replacement'];
 const VALID_DONOR_STATUSES = ['pending_review', 'eligible', 'deferred', 'inactive'];
-const VALID_INVENTORY_STATUSES = ['available', 'reserved', 'dispatched', 'expired'];
+const VALID_INVENTORY_STATUSES = [
+  'available',
+  'quarantine',
+  'reserved',
+  'dispatched',
+  'expired',
+  'discarded',
+];
+const VALID_COMPONENT_TYPES = ['Whole Blood', 'PRBC', 'Platelets', 'FFP'];
+const COMPONENT_SHELF_LIFE_DAYS = {
+  'Whole Blood': 35,
+  PRBC: 42,
+  Platelets: 5,
+  FFP: 365,
+};
+const VALID_TTI_STATUSES = ['pending', 'cleared', 'reactive'];
 
 const ABHA_REGEX = /^\d{2}-\d{4}-\d{4}-\d{4}$/;
 
@@ -83,6 +98,45 @@ function parseValidDate(value) {
 }
 
 /**
+ * Strictly parse a YYYY-MM-DD (or ISO YYYY-MM-DDTHH...) calendar date without rollover.
+ * Rejects impossible calendar dates such as "2020-02-31" or "2021-02-29".
+ * @param {unknown} value
+ * @returns {Date|null} UTC midnight Date or null
+ */
+function parseCalendarDate(value) {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return null;
+    return new Date(Date.UTC(value.getUTCFullYear(), value.getUTCMonth(), value.getUTCDate()));
+  }
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:$|T)/.exec(trimmed);
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+    return null;
+  }
+
+  const utcDate = new Date(Date.UTC(year, month - 1, day));
+  if (
+    utcDate.getUTCFullYear() !== year ||
+    utcDate.getUTCMonth() !== month - 1 ||
+    utcDate.getUTCDate() !== day
+  ) {
+    return null;
+  }
+
+  if (trimmed.includes('T') && Number.isNaN(new Date(trimmed).getTime())) {
+    return null;
+  }
+
+  return utcDate;
+}
+
+/**
  * Format a Date as YYYY-MM-DD in UTC.
  * @param {Date} date
  * @returns {string}
@@ -98,11 +152,15 @@ module.exports = {
   VALID_DONATION_TYPES,
   VALID_DONOR_STATUSES,
   VALID_INVENTORY_STATUSES,
+  VALID_COMPONENT_TYPES,
+  COMPONENT_SHELF_LIFE_DAYS,
+  VALID_TTI_STATUSES,
   parsePositiveInt,
   clampLimit,
   isValidEmail,
   isValidAbhaId,
   parseFiniteNumber,
   parseValidDate,
+  parseCalendarDate,
   toDateString,
 };

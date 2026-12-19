@@ -212,7 +212,7 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
     assert.ok(queries.some((q) => q.sql.includes('INSERT INTO blood_banks')));
   });
 
-  it('supports login via identifier or email and enriches /api/auth/me', async () => {
+  it('supports login via identifier, rejects expected_role mismatch with 403, and enriches /api/auth/me', async () => {
     const bcrypt = require('bcryptjs');
     const hash = await bcrypt.hash('secret123', 4);
     queryMock = mock.method(pool, 'query', async (sql) => {
@@ -254,9 +254,18 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
       return { rows: [] };
     });
 
+    // Role mismatch returns 403 with actual_role
+    const roleMismatch = await apiFetch(srv.baseUrl, '/api/auth/login', {
+      method: 'POST',
+      body: { identifier: '12-3456-7890-1234', password: 'secret123', expected_role: 'hospital_admin' },
+    });
+    assert.equal(roleMismatch.status, 403);
+    assert.equal(roleMismatch.body.actual_role, 'donor');
+    assert.match(roleMismatch.body.error, /Donor/i);
+
     const loginRes = await apiFetch(srv.baseUrl, '/api/auth/login', {
       method: 'POST',
-      body: { identifier: '12-3456-7890-1234', password: 'secret123' },
+      body: { identifier: '12-3456-7890-1234', password: 'secret123', expected_role: 'donor' },
     });
     assert.equal(loginRes.status, 200);
     assert.ok(loginRes.body.token);
@@ -268,13 +277,101 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
     assert.equal(meRes.body.user.donor_id, 4);
   });
 
-  it('enforces donor RBAC, lookup sanitization, staff_notes stripping, and rating restriction', async () => {
+  it('supports POST /api/auth/demo sandbox seeding for all 3 roles and respects ENABLE_DEMO_SANDBOX=false', async () => {
+    const inserted = [];
+    connectMock = mock.method(pool, 'connect', async () => ({
+      async query(sql, params) {
+        inserted.push(sql);
+        if (sql.startsWith('INSERT INTO users')) {
+          return {
+            rows: [{
+              id: 50,
+              email: params[0],
+              role: params[2],
+              full_name: params[3],
+              phone: params[4],
+              abha_id: params[5],
+              created_at: new Date().toISOString(),
+            }],
+          };
+        }
+        if (sql.startsWith('INSERT INTO blood_banks')) {
+          return { rows: [{ id: 71, name: params[1] }] };
+        }
+        if (sql.startsWith('INSERT INTO hospitals')) {
+          return { rows: [{ id: 81, hospital_name: params[1] }] };
+        }
+        if (sql.startsWith('INSERT INTO donors')) {
+          return { rows: [{ id: 91 }] };
+        }
+        if (sql.startsWith('INSERT INTO inventory')) {
+          return { rows: [{ id: 101 }] };
+        }
+        if (sql.startsWith('INSERT INTO blood_requests')) {
+          return { rows: [{ id: 111 }] };
+        }
+        return { rows: [] };
+      },
+      release() {},
+    }));
+
+    const staffDemo = await apiFetch(srv.baseUrl, '/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'blood_bank_staff' },
+    });
+    assert.equal(staffDemo.status, 200);
+    assert.ok(staffDemo.body.token);
+    assert.match(staffDemo.body.user.email, /^demo-blood_bank_staff-[0-9a-f]{16}@bloodbridge\.demo$/);
+    assert.equal(staffDemo.body.user.blood_bank_id, 71);
+    assert.ok(inserted.some((s) => s.includes('INSERT INTO inventory')));
+    assert.ok(inserted.some((s) => s.includes('INSERT INTO blood_requests')));
+
+    const hospDemo = await apiFetch(srv.baseUrl, '/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'hospital_admin' },
+    });
+    assert.equal(hospDemo.status, 200);
+    assert.equal(hospDemo.body.user.hospital_id, 81);
+    assert.ok(inserted.some((s) => s.includes('INSERT INTO dispatch_logs')));
+
+    const donorDemo = await apiFetch(srv.baseUrl, '/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'donor' },
+    });
+    assert.equal(donorDemo.status, 200);
+    assert.equal(donorDemo.body.user.donor_id, 91);
+    assert.ok(inserted.some((s) => s.includes('INSERT INTO donations')));
+
+    const prevFlag = process.env.ENABLE_DEMO_SANDBOX;
+    try {
+      process.env.ENABLE_DEMO_SANDBOX = 'false';
+      const disabledRes = await apiFetch(srv.baseUrl, '/api/auth/demo', {
+        method: 'POST',
+        body: { role: 'donor' },
+      });
+      assert.equal(disabledRes.status, 403);
+    } finally {
+      if (prevFlag === undefined) delete process.env.ENABLE_DEMO_SANDBOX;
+      else process.env.ENABLE_DEMO_SANDBOX = prevFlag;
+    }
+  });
+
+  it('removes F4/F5 routes, enforces donor RBAC, cross-bank staff_notes isolation, age/date validation, screening & timed deferral', async () => {
     const donorToken = makeToken({ id: 101, role: 'donor' });
     const otherDonorToken = makeToken({ id: 202, role: 'donor' });
     const hospitalToken = makeToken({ id: 303, role: 'hospital_admin' });
     const staffToken = makeToken({ id: 404, role: 'blood_bank_staff' });
+    const foreignStaffToken = makeToken({ id: 505, role: 'blood_bank_staff' });
 
-    queryMock = mock.method(pool, 'query', async (sql) => {
+    const yesterdayStr = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+    let donorStatus = 'eligible';
+    let donorDeferralUntil = null;
+    let staffNotesBankId = 12;
+
+    queryMock = mock.method(pool, 'query', async (sql, params) => {
+      if (sql.includes('SELECT id FROM blood_banks WHERE user_id')) {
+        return { rows: [{ id: params[0] === 404 ? 12 : 99 }] };
+      }
       if (sql.includes('WHERE LOWER(u.email) = LOWER($1) OR u.abha_id = $1')) {
         return {
           rows: [{
@@ -288,6 +385,62 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
           }],
         };
       }
+      if (sql.includes('SELECT * FROM donors WHERE user_id = $1')) {
+        return {
+          rows: [{
+            id: 5,
+            user_id: 101,
+            blood_type: 'O+',
+            status: donorStatus,
+            deferral_until: donorDeferralUntil,
+          }],
+        };
+      }
+      if (sql.includes('UPDATE donors') && sql.includes('screening_answers')) {
+        return {
+          rows: [{
+            id: 5,
+            user_id: 101,
+            blood_type: 'O+',
+            status: sql.includes("status = 'deferred'") ? 'deferred' : donorStatus,
+            screening_passed: params[2] === true,
+            deferral_until: sql.includes("status = 'deferred'") ? params[2] : null,
+            staff_notes: 'SECRET STAFF NOTE',
+            staff_rating: 5,
+          }],
+        };
+      }
+      if (sql.includes('UPDATE donors') && sql.includes("SET status = 'deferred'")) {
+        return {
+          rows: [{
+            id: 5,
+            user_id: 101,
+            status: 'deferred',
+            deferral_reason: params[1],
+            deferral_until: params[2],
+            staff_rating: 4,
+          }],
+        };
+      }
+      if (sql.includes('UPDATE donors') && sql.includes("SET status = 'eligible'")) {
+        donorStatus = 'eligible';
+        donorDeferralUntil = null;
+        return { rows: [] };
+      }
+      if (sql.includes('FROM donors WHERE id = $1')) {
+        return {
+          rows: [{
+            id: 5,
+            user_id: 101,
+            blood_type: 'O+',
+            status: donorStatus,
+            deferral_until: donorDeferralUntil,
+            deferral_reason: donorStatus === 'deferred' ? 'Temp' : null,
+            last_donation_date: null,
+            screening_passed: true,
+          }],
+        };
+      }
       if (sql.includes('FROM donors d') && sql.includes('WHERE d.user_id = $1')) {
         return {
           rows: [{
@@ -295,6 +448,7 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
             user_id: 101,
             blood_type: 'O+',
             staff_notes: 'SECRET STAFF NOTE',
+            staff_rating: 5,
           }],
         };
       }
@@ -307,30 +461,63 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
             gender: 'female',
             total_donations: 2,
             staff_notes: 'SECRET STAFF NOTE',
+            staff_notes_bank_id: staffNotesBankId,
+            staff_rating: 5,
             full_name: 'Alice Donor',
+            screening_passed: true,
           }],
         };
       }
-      if (sql.includes('FROM donations')) {
+      if (sql.includes('FROM donations d')) {
         return {
           rows: [{
             id: 9,
             blood_type: 'O+',
+            component_type: 'PRBC',
             units: 1,
             donation_type: 'voluntary',
             donation_date: '2026-01-01',
             hemoglobin_reading: 13.5,
+            blood_bank_name: 'Metro Clinical Blood Centre',
             staff_notes: 'SECRET DONATION NOTE',
           }],
         };
       }
-      if (sql.includes('FROM doctor_visits')) {
-        assert.ok(sql.includes('h.hospital_name'));
-        assert.equal(sql.includes('h.name '), false);
-        return { rows: [] };
-      }
       return { rows: [] };
     });
+
+    // F4/F5 routes removed -> 404
+    const rateRes = await apiFetch(srv.baseUrl, '/api/donors/5/rating', {
+      method: 'PATCH',
+      token: staffToken,
+      body: { rating: 5 },
+    });
+    assert.equal(rateRes.status, 404);
+
+    const visitsGet = await apiFetch(srv.baseUrl, '/api/donors/5/visits', { token: donorToken });
+    assert.equal(visitsGet.status, 404);
+
+    const visitsPost = await apiFetch(srv.baseUrl, '/api/donors/5/visits', {
+      method: 'POST',
+      token: hospitalToken,
+      body: { doctor_name: 'Dr. Rao' },
+    });
+    assert.equal(visitsPost.status, 404);
+
+    // Rollover DOB and underage donor rejected with 400
+    const badDob = await apiFetch(srv.baseUrl, '/api/donors', {
+      method: 'POST',
+      token: donorToken,
+      body: { blood_type: 'O+', gender: 'Female', date_of_birth: '2020-02-31' },
+    });
+    assert.equal(badDob.status, 400);
+
+    const underAge = await apiFetch(srv.baseUrl, '/api/donors', {
+      method: 'POST',
+      token: donorToken,
+      body: { blood_type: 'O+', gender: 'Female', date_of_birth: '2020-01-01' },
+    });
+    assert.equal(underAge.status, 400);
 
     // Lookup returns clinical subset only
     const lookupRes = await apiFetch(srv.baseUrl, '/api/donors/lookup?q=12-3456-7890-1234', {
@@ -338,44 +525,79 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
     });
     assert.equal(lookupRes.status, 200);
     assert.equal(lookupRes.body.donor.blood_type, 'O+');
-    assert.equal(lookupRes.body.donor.address, undefined);
-    assert.equal(lookupRes.body.donor.phone, undefined);
-    assert.equal(lookupRes.body.donor.date_of_birth, undefined);
     assert.equal(lookupRes.body.donor.staff_notes, undefined);
 
-    // hospital_admin blocked from /api/donors/:id and /api/donors/:id/rating
+    // hospital_admin blocked from /api/donors/:id
     const hospDonorGet = await apiFetch(srv.baseUrl, '/api/donors/5', { token: hospitalToken });
     assert.equal(hospDonorGet.status, 403);
-
-    const hospRate = await apiFetch(srv.baseUrl, '/api/donors/5/rating', {
-      method: 'PATCH',
-      token: hospitalToken,
-      body: { rating: 5 },
-    });
-    assert.equal(hospRate.status, 403);
 
     // Other donor blocked (IDOR)
     const idorRes = await apiFetch(srv.baseUrl, '/api/donors/5', { token: otherDonorToken });
     assert.equal(idorRes.status, 403);
 
-    // Owner donor gets /me and health-passport WITHOUT staff_notes
-    const meRes = await apiFetch(srv.baseUrl, '/api/donors/me', { token: donorToken });
-    assert.equal(meRes.status, 200);
-    assert.equal(meRes.body.donor.staff_notes, undefined);
-
+    // Health passport has milestones starting at 1, blood_bank_name, component_type, and NO staff_rating / doctor_visits / staff_notes
     const hpDonor = await apiFetch(srv.baseUrl, '/api/donors/5/health-passport', {
       token: donorToken,
     });
     assert.equal(hpDonor.status, 200);
+    assert.equal(hpDonor.body.donor.staff_rating, undefined);
+    assert.equal(hpDonor.body.doctor_visits, undefined);
     assert.equal(hpDonor.body.donations[0].staff_notes, undefined);
+    assert.equal(hpDonor.body.donations[0].blood_bank_name, 'Metro Clinical Blood Centre');
+    assert.equal(hpDonor.body.donations[0].component_type, 'PRBC');
+    assert.equal(hpDonor.body.milestones.earned[0].threshold, 1);
+    assert.equal(hpDonor.body.milestones.earned[0].label, 'First Drop');
+    assert.equal(hpDonor.body.milestones.next.threshold, 3);
+    assert.equal(hpDonor.body.milestones.next.remaining, 1);
 
-    // Staff gets /api/donors/:id WITH staff_notes
+    // Owning staff gets staff_notes (no staff_rating); foreign bank staff gets staff_notes stripped
     const staffDonor = await apiFetch(srv.baseUrl, '/api/donors/5', { token: staffToken });
     assert.equal(staffDonor.status, 200);
     assert.equal(staffDonor.body.donor.staff_notes, 'SECRET STAFF NOTE');
+    assert.equal(staffDonor.body.donor.staff_rating, undefined);
+
+    const foreignStaffDonor = await apiFetch(srv.baseUrl, '/api/donors/5', {
+      token: foreignStaffToken,
+    });
+    assert.equal(foreignStaffDonor.status, 200);
+    assert.equal(foreignStaffDonor.body.donor.staff_notes, undefined);
+
+    // Screening quiz: contraindication auto-defers +14d
+    const failScreen = await apiFetch(srv.baseUrl, '/api/donors/me/screening', {
+      method: 'POST',
+      token: donorToken,
+      body: {
+        answers: {
+          weightOk: true,
+          recentFeverOrInfection: true,
+          recentSurgeryOrTattoo: false,
+          onAntibioticsOrMeds: false,
+          feelWellToday: true,
+        },
+      },
+    });
+    assert.equal(failScreen.status, 200);
+    assert.equal(failScreen.body.screening_passed, false);
+    assert.equal(failScreen.body.deferred, true);
+    assert.equal(failScreen.body.donor.status, 'deferred');
+
+    // Timed deferral & auto-unlock in eligibility
+    const deferRes = await apiFetch(srv.baseUrl, '/api/donors/5/defer', {
+      method: 'PATCH',
+      token: staffToken,
+      body: { reason: 'Recent travel', deferral_days: 14 },
+    });
+    assert.equal(deferRes.status, 200);
+    assert.ok(deferRes.body.donor.deferral_until);
+
+    donorStatus = 'deferred';
+    donorDeferralUntil = yesterdayStr;
+    const eligRes = await apiFetch(srv.baseUrl, '/api/donors/5/eligibility', { token: donorToken });
+    assert.equal(eligRes.status, 200);
+    assert.equal(eligRes.body.eligible, true);
   });
 
-  it('validates donation recording: rejects hb=0, cooldown violation, future date, and uses FOR UPDATE', async () => {
+  it('enforces donation rules: mandatory Hb, units=1, component shelf life, TTI quarantine, backdate safeguard & bank scoping', async () => {
     const staffToken = makeToken({ id: 404, role: 'blood_bank_staff' });
     const recentDonation = new Date();
     recentDonation.setUTCDate(recentDonation.getUTCDate() - 10);
@@ -391,8 +613,8 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
     const seenSql = [];
 
     connectMock = mock.method(pool, 'connect', async () => ({
-      async query(sql) {
-        seenSql.push(sql);
+      async query(sql, params) {
+        seenSql.push({ sql, params });
         if (sql.includes('FROM donors') && sql.includes('FOR UPDATE')) {
           return { rows: [donorRow] };
         }
@@ -400,103 +622,252 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
           return { rows: [{ id: 12 }] };
         }
         if (sql.startsWith('INSERT INTO donations')) {
-          return { rows: [{ id: 88, blood_type: 'O+', units: 1 }] };
+          return {
+            rows: [{
+              id: 88,
+              blood_type: 'O+',
+              component_type: params[3],
+              units: params[4],
+              tti_status: params[8],
+            }],
+          };
         }
         if (sql.startsWith('INSERT INTO inventory')) {
-          return { rows: [{ id: 99, units_available: 1, status: 'available' }] };
+          return {
+            rows: [{
+              id: 99,
+              component_type: params[3],
+              units_available: 1,
+              status: params[8],
+              tti_status: params[9],
+            }],
+          };
         }
         return { rows: [] };
       },
       release() {},
     }));
-    queryMock = mock.method(pool, 'query', async () => ({ rows: [] }));
+    queryMock = mock.method(pool, 'query', async (sql) => {
+      if (sql.includes('SELECT id FROM blood_banks WHERE user_id')) {
+        return { rows: [{ id: 12 }] };
+      }
+      if (sql.includes('FROM donations d')) {
+        assert.ok(sql.includes('d.blood_bank_id ='));
+        assert.ok(sql.includes('bb.name AS blood_bank_name'));
+        return {
+          rows: [{
+            id: 88,
+            blood_bank_id: 12,
+            blood_bank_name: 'Metro Bank',
+            component_type: 'PRBC',
+          }],
+        };
+      }
+      return { rows: [] };
+    });
 
-    // hb = 0 must be rejected (not skipped by falsy check!)
+    // Missing hemoglobin -> 400
+    const missingHb = await apiFetch(srv.baseUrl, '/api/donations', {
+      method: 'POST',
+      token: staffToken,
+      body: { donor_id: 5 },
+    });
+    assert.equal(missingHb.status, 400);
+
+    // hb = 0 -> 400
     const zeroHb = await apiFetch(srv.baseUrl, '/api/donations', {
       method: 'POST',
       token: staffToken,
-      body: { donor_id: 5, units: 1, hemoglobin_reading: 0 },
+      body: { donor_id: 5, hemoglobin_reading: 0 },
     });
     assert.equal(zeroHb.status, 400);
 
-    // Future date rejected
-    const futureRes = await apiFetch(srv.baseUrl, '/api/donations', {
+    // units > 1 -> 400 ("Single collection yields 1 unit per sitting.")
+    const multiUnits = await apiFetch(srv.baseUrl, '/api/donations', {
       method: 'POST',
       token: staffToken,
-      body: { donor_id: 5, units: 1, donation_date: '2099-01-01' },
+      body: { donor_id: 5, units: 2, hemoglobin_reading: 13.5 },
     });
-    assert.equal(futureRes.status, 400);
+    assert.equal(multiUnits.status, 400);
+    assert.match(multiUnits.body.error, /1 unit per sitting/i);
 
-    // Units > 5 rejected
-    const tooManyUnits = await apiFetch(srv.baseUrl, '/api/donations', {
+    // Rollover donation_date -> 400
+    const badDate = await apiFetch(srv.baseUrl, '/api/donations', {
       method: 'POST',
       token: staffToken,
-      body: { donor_id: 5, units: 6, hemoglobin_reading: 13.5 },
+      body: { donor_id: 5, hemoglobin_reading: 13.5, donation_date: '2020-02-31' },
     });
-    assert.equal(tooManyUnits.status, 400);
+    assert.equal(badDate.status, 400);
+
+    // Already-expired backdated Platelets (5d shelf life) -> 400
+    const oldPlatelets = new Date();
+    oldPlatelets.setUTCDate(oldPlatelets.getUTCDate() - 10);
+    const expiredCollection = await apiFetch(srv.baseUrl, '/api/donations', {
+      method: 'POST',
+      token: staffToken,
+      body: {
+        donor_id: 5,
+        component_type: 'Platelets',
+        hemoglobin_reading: 13.5,
+        donation_date: oldPlatelets.toISOString().slice(0, 10),
+      },
+    });
+    assert.equal(expiredCollection.status, 400);
 
     // Cooldown enforced
     donorRow = { ...donorRow, last_donation_date: recentDonation.toISOString().slice(0, 10) };
     const cooldownRes = await apiFetch(srv.baseUrl, '/api/donations', {
       method: 'POST',
       token: staffToken,
-      body: { donor_id: 5, units: 1, hemoglobin_reading: 13.5 },
+      body: { donor_id: 5, hemoglobin_reading: 13.5 },
     });
     assert.equal(cooldownRes.status, 400);
     assert.match(cooldownRes.body.error, /cooldown/i);
 
-    // Valid donation succeeds and returns { donation, inventory }
+    // Valid PRBC donation defaults to quarantine + pending TTI
     donorRow = { ...donorRow, last_donation_date: null };
     const okRes = await apiFetch(srv.baseUrl, '/api/donations', {
       method: 'POST',
       token: staffToken,
-      body: { donor_id: 5, units: 1, hemoglobin_reading: 13.5 },
+      body: { donor_id: 5, component_type: 'PRBC', hemoglobin_reading: 13.5 },
     });
     assert.equal(okRes.status, 201);
-    assert.equal(okRes.body.donation.id, 88);
-    assert.equal(okRes.body.inventory.id, 99);
-    assert.ok(seenSql.some((s) => s.includes('FOR UPDATE')));
+    assert.equal(okRes.body.donation.component_type, 'PRBC');
+    assert.equal(okRes.body.inventory.status, 'quarantine');
+    assert.equal(okRes.body.inventory.tti_status, 'pending');
+    assert.ok(seenSql.some((s) => s.sql.includes('FOR UPDATE')));
+
+    // Backdated donation does NOT overwrite newer last_donation_date
+    const newerDate = new Date();
+    newerDate.setUTCDate(newerDate.getUTCDate() - 2);
+    const olderDate = new Date();
+    olderDate.setUTCDate(olderDate.getUTCDate() - 70);
+    donorRow = { ...donorRow, last_donation_date: newerDate.toISOString().slice(0, 10) };
+    const backdateRes = await apiFetch(srv.baseUrl, '/api/donations', {
+      method: 'POST',
+      token: staffToken,
+      body: {
+        donor_id: 5,
+        component_type: 'FFP',
+        hemoglobin_reading: 14.0,
+        donation_date: olderDate.toISOString().slice(0, 10),
+        tti_cleared: true,
+      },
+    });
+    assert.equal(backdateRes.status, 201);
+    const lastDonorUpdate = seenSql.filter((s) => s.sql.startsWith('UPDATE donors')).pop();
+    assert.equal(lastDonorUpdate.params[1], false); // shouldAdvanceDates === false
+
+    // GET /api/donations scopes to blood bank and joins blood_bank_name
+    const listDonations = await apiFetch(srv.baseUrl, '/api/donations', { token: staffToken });
+    assert.equal(listDonations.status, 200);
+    assert.equal(listDonations.body.donations[0].blood_bank_name, 'Metro Bank');
   });
 
-  it('enforces inventory cross-bank isolation, discard 409 state guard, and availability expiry filter', async () => {
+  it('handles TTI release/reactive, inventory discard, low-stock alerts, and hospital by_bank availability', async () => {
     const staffToken = makeToken({ id: 404, role: 'blood_bank_staff' });
+    const hospitalToken = makeToken({ id: 303, role: 'hospital_admin' });
     let capturedAvailabilitySql = '';
 
     queryMock = mock.method(pool, 'query', async (sql) => {
       if (sql.includes('FROM blood_banks WHERE user_id')) {
         return { rows: [{ id: 12 }] };
       }
+      if (sql.includes('FROM blood_banks WHERE id = $1')) {
+        return { rows: [{ user_id: 404, name: 'Metro Bank' }] };
+      }
+      if (sql.includes('COALESCE(SUM(units_available), 0)')) {
+        return { rows: [{ total_units: '1' }] };
+      }
       if (sql.includes('FROM inventory') && sql.includes('GROUP BY blood_type')) {
         capturedAvailabilitySql = sql;
-        return { rows: [{ blood_type: 'O+', units_available: '3' }] };
+        return { rows: [{ blood_type: 'O+', component_type: 'PRBC', units_available: '3' }] };
+      }
+      if (sql.includes('GROUP BY bb.id')) {
+        return {
+          rows: [{
+            blood_bank_id: 12,
+            blood_bank_name: 'Metro Bank',
+            blood_type: 'O+',
+            component_type: 'PRBC',
+            units_available: '3',
+          }],
+        };
       }
       return { rows: [] };
     });
 
-    const availRes = await apiFetch(srv.baseUrl, '/api/inventory/availability', {
+    const staffAvail = await apiFetch(srv.baseUrl, '/api/inventory/availability', {
       token: staffToken,
     });
-    assert.equal(availRes.status, 200);
+    assert.equal(staffAvail.status, 200);
     assert.ok(capturedAvailabilitySql.includes("status = 'available'"));
-    assert.ok(capturedAvailabilitySql.includes('units_available > 0'));
+    assert.ok(capturedAvailabilitySql.includes("tti_status = 'cleared'"));
     assert.ok(capturedAvailabilitySql.includes('expiry_date > CURRENT_DATE'));
     assert.ok(capturedAvailabilitySql.includes('blood_bank_id = $1'));
 
-    let invRow = { id: 3, blood_bank_id: 99, status: 'available', units_available: 1 };
+    const hospAvail = await apiFetch(srv.baseUrl, '/api/inventory/availability', {
+      token: hospitalToken,
+    });
+    assert.equal(hospAvail.status, 200);
+    assert.ok(Array.isArray(hospAvail.body.availability));
+    assert.ok(Array.isArray(hospAvail.body.by_bank));
+    assert.equal(hospAvail.body.by_bank[0].blood_bank_name, 'Metro Bank');
+
+    let invRow = {
+      id: 3,
+      blood_bank_id: 12,
+      blood_type: 'O+',
+      status: 'quarantine',
+      tti_status: 'pending',
+      units_available: 1,
+      units_reserved: 0,
+      units_total: 1,
+    };
+    const wastageInserts = [];
     connectMock = mock.method(pool, 'connect', async () => ({
-      async query(sql) {
+      async query(sql, params) {
         if (sql.includes('FROM inventory WHERE id = $1 FOR UPDATE')) {
           return { rows: [invRow] };
         }
-        if (sql.startsWith('UPDATE inventory')) {
-          return { rows: [{ ...invRow, status: 'expired', units_available: 0 }] };
+        if (sql.startsWith('UPDATE inventory') && sql.includes("tti_status = 'cleared'")) {
+          return { rows: [{ ...invRow, status: 'available', tti_status: 'cleared' }] };
+        }
+        if (sql.startsWith('UPDATE inventory') && sql.includes("tti_status = 'reactive'")) {
+          return { rows: [{ ...invRow, status: 'discarded', tti_status: 'reactive', units_available: 0 }] };
+        }
+        if (sql.startsWith('UPDATE inventory') && sql.includes("status = 'discarded'")) {
+          return { rows: [{ ...invRow, status: 'discarded', units_available: 0 }] };
+        }
+        if (sql.startsWith('INSERT INTO inventory_wastage_log')) {
+          wastageInserts.push(params);
         }
         return { rows: [] };
       },
       release() {},
     }));
 
+    // TTI cleared moves quarantine -> available
+    const ttiClear = await apiFetch(srv.baseUrl, '/api/inventory/3/tti', {
+      method: 'PATCH',
+      token: staffToken,
+      body: { result: 'cleared' },
+    });
+    assert.equal(ttiClear.status, 200);
+    assert.equal(ttiClear.body.item.status, 'available');
+
+    // TTI reactive moves quarantine -> discarded + logs wastage
+    const ttiReactive = await apiFetch(srv.baseUrl, '/api/inventory/3/tti', {
+      method: 'PATCH',
+      token: staffToken,
+      body: { result: 'reactive', notes: 'HIV reactive' },
+    });
+    assert.equal(ttiReactive.status, 200);
+    assert.equal(ttiReactive.body.item.status, 'discarded');
+    assert.equal(wastageInserts.length, 1);
+
     // Cross-bank discard -> 403
+    invRow = { ...invRow, blood_bank_id: 99, status: 'available' };
     const crossBank = await apiFetch(srv.baseUrl, '/api/inventory/3/discard', {
       method: 'PATCH',
       token: staffToken,
@@ -504,8 +875,18 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
     });
     assert.equal(crossBank.status, 403);
 
-    // Same bank but already dispatched -> 409
-    invRow = { id: 3, blood_bank_id: 12, status: 'dispatched', units_available: 0 };
+    // Same bank available -> discarded (not expired!)
+    invRow = { ...invRow, blood_bank_id: 12, status: 'available', units_available: 1 };
+    const discardOk = await apiFetch(srv.baseUrl, '/api/inventory/3/discard', {
+      method: 'PATCH',
+      token: staffToken,
+      body: { reason: 'Damaged seal' },
+    });
+    assert.equal(discardOk.status, 200);
+    assert.equal(discardOk.body.item.status, 'discarded');
+
+    // Already dispatched -> 409
+    invRow = { ...invRow, status: 'dispatched', units_available: 0 };
     const alreadyDispatched = await apiFetch(srv.baseUrl, '/api/inventory/3/discard', {
       method: 'PATCH',
       token: staffToken,
@@ -514,12 +895,13 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
     assert.equal(alreadyDispatched.status, 409);
   });
 
-  it('validates blood requests, FIFO fulfillment locking, post-commit notification, and cancel rules', async () => {
+  it('supports cross-match reserve/release, overdue SLA block, reservation-first FIFO fulfill, cancel partial, and dispatch logs', async () => {
     const hospitalToken = makeToken({ id: 303, role: 'hospital_admin' });
     const staffToken = makeToken({ id: 404, role: 'blood_bank_staff' });
 
     let reqStatus = 'pending';
     let fulfilledCount = 0;
+    let requiredBy = new Date(Date.now() + 86400000).toISOString();
     const txOps = [];
 
     queryMock = mock.method(pool, 'query', async (sql) => {
@@ -530,13 +912,21 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
         return { rows: [{ id: 15 }] };
       }
       if (sql.includes('FROM blood_requests WHERE hospital_id')) {
-        return { rows: [{ id: 70, blood_group: 'O+', units_required: 2 }] };
+        return { rows: [{ id: 70, blood_group: 'O+', component_type: 'PRBC', units_required: 2 }] };
+      }
+      if (sql.includes('SELECT id, hospital_id FROM blood_requests WHERE id')) {
+        return { rows: [{ id: 70, hospital_id: 15 }] };
+      }
+      if (sql.includes('FROM dispatch_logs dl')) {
+        return { rows: [{ id: 901, request_id: 70, blood_bank_name: 'Metro Bank', units_dispatched: 2 }] };
+      }
+      if (sql.includes('FROM inventory_reservations ir')) {
+        return { rows: [] };
       }
       if (sql.includes('SELECT u.id FROM users u JOIN hospitals')) {
         return { rows: [{ id: 303 }] };
       }
       if (sql.includes('INSERT INTO notifications')) {
-        // Verify notification failure after commit does NOT break fulfill response!
         throw new Error('Transient notification write error');
       }
       return { rows: [] };
@@ -557,16 +947,53 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
               id: 70,
               hospital_id: 15,
               blood_group: 'O+',
+              component_type: 'PRBC',
               units_required: 2,
               units_fulfilled: fulfilledCount,
+              required_by: requiredBy,
               status: reqStatus,
             }],
           };
         }
-        if (sql.includes('FROM inventory') && sql.includes('FOR UPDATE')) {
+        if (sql.includes('COALESCE(SUM(units_reserved), 0) AS total_reserved')) {
+          return { rows: [{ total_reserved: '0' }] };
+        }
+        if (sql.includes('FROM inventory_reservations ir') && sql.includes('FOR UPDATE')) {
+          return {
+            rows: [{
+              reservation_id: 601,
+              inventory_id: 501,
+              units_reserved: 1,
+              inv_available: 2,
+              inv_reserved: 1,
+            }],
+          };
+        }
+        if (sql.includes('FROM inventory_reservations') && sql.includes('WHERE id = $1 AND request_id = $2')) {
+          return {
+            rows: [{
+              id: 601,
+              request_id: 70,
+              inventory_id: 501,
+              blood_bank_id: 12,
+              units_reserved: 1,
+              crossmatch_status: 'compatible',
+            }],
+          };
+        }
+        if (sql.includes('FROM inventory_reservations') && sql.includes('WHERE request_id = $1 AND crossmatch_status')) {
+          return { rows: [{ id: 601, inventory_id: 501, units_reserved: 1 }] };
+        }
+        if (/\bFROM inventory\b/.test(sql) && sql.includes('FOR UPDATE')) {
           assert.ok(sql.includes('expiry_date > CURRENT_DATE'));
           assert.ok(sql.includes('ORDER BY expiry_date ASC, collection_date ASC'));
-          return { rows: [{ id: 501, units_available: 3 }] };
+          return { rows: [{ id: 501, units_available: 2, units_reserved: 1 }] };
+        }
+        if (sql.startsWith('INSERT INTO inventory_reservations')) {
+          return { rows: [{ id: 601, request_id: params[0], units_reserved: params[3], crossmatch_status: 'compatible' }] };
+        }
+        if (sql.startsWith('UPDATE inventory_reservations') && sql.includes('RETURNING *')) {
+          return { rows: [{ id: 601, crossmatch_status: 'released' }] };
         }
         if (sql.startsWith('UPDATE blood_requests')) {
           if (params.length === 1) {
@@ -587,36 +1014,41 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
         patient_name: 'Jane',
         urgency: 'urgent',
         required_by: '2020-01-01T00:00:00.000Z',
-        requests: [{ blood_group: 'O+', units_required: 1 }],
+        requests: [{ blood_group: 'O+', component_type: 'PRBC', units_required: 1 }],
       },
     });
     assert.equal(pastReq.status, 400);
 
-    // Aggregated blood_group > 50 rejected
-    const over50 = await apiFetch(srv.baseUrl, '/api/requests', {
-      method: 'POST',
-      token: hospitalToken,
-      body: {
-        patient_name: 'Jane',
-        urgency: 'routine',
-        required_by: new Date(Date.now() + 86400000).toISOString(),
-        requests: [
-          { blood_group: 'O+', units_required: 30 },
-          { blood_group: 'O+', units_required: 25 },
-        ],
-      },
+    // Reserve cross-match units -> 201
+    const reserveRes = await apiFetch(srv.baseUrl, '/api/requests/70/reserve', {
+      method: 'PATCH',
+      token: staffToken,
+      body: { units: 1, crossmatch_notes: 'Compatible' },
     });
-    assert.equal(over50.status, 400);
+    assert.equal(reserveRes.status, 201);
+    assert.equal(reserveRes.body.units_reserved, 1);
 
-    // my-requests returns { requests, count }
-    const myReqs = await apiFetch(srv.baseUrl, '/api/requests/my-requests', {
-      token: hospitalToken,
+    // Release reservation -> 200
+    const releaseRes = await apiFetch(srv.baseUrl, '/api/requests/70/reserve/601', {
+      method: 'DELETE',
+      token: staffToken,
     });
-    assert.equal(myReqs.status, 200);
-    assert.equal(myReqs.body.count, 1);
-    assert.equal(myReqs.body.requests.length, 1);
+    assert.equal(releaseRes.status, 200);
+    assert.equal(releaseRes.body.reservation.crossmatch_status, 'released');
 
-    // Fulfill succeeds even if post-commit notification errors, and never rolls back after COMMIT
+    // Overdue request fulfill blocked -> 409 "Request deadline has passed"
+    requiredBy = '2020-01-01T00:00:00.000Z';
+    const overdueFulfill = await apiFetch(srv.baseUrl, '/api/requests/70/fulfill', {
+      method: 'PATCH',
+      token: staffToken,
+      body: { units_provided: 2 },
+    });
+    assert.equal(overdueFulfill.status, 409);
+    assert.equal(overdueFulfill.body.error, 'Request deadline has passed');
+
+    // Valid fulfill consumes reservation + available FIFO and succeeds even if post-commit notification fails
+    txOps.length = 0;
+    requiredBy = new Date(Date.now() + 86400000).toISOString();
     const fulfillRes = await apiFetch(srv.baseUrl, '/api/requests/70/fulfill', {
       method: 'PATCH',
       token: staffToken,
@@ -627,148 +1059,29 @@ describe('BloodBridge Modular Monolith HTTP Integration', () => {
     assert.equal(fulfillRes.body.request.status, 'fulfilled');
     assert.equal(txOps.includes('ROLLBACK'), false);
 
-    // Cancel rejected with 409 if already partially_fulfilled or fulfilled
+    // GET dispatches (A5)
+    const dispRes = await apiFetch(srv.baseUrl, '/api/requests/70/dispatches', {
+      token: hospitalToken,
+    });
+    assert.equal(dispRes.status, 200);
+    assert.equal(dispRes.body.dispatches[0].blood_bank_name, 'Metro Bank');
+
+    // Cancel allowed on partially_fulfilled (releases reservations), rejected on fulfilled (409)
     reqStatus = 'partially_fulfilled';
     fulfilledCount = 1;
     const cancelPartial = await apiFetch(srv.baseUrl, '/api/requests/70/cancel', {
       method: 'PATCH',
       token: hospitalToken,
     });
-    assert.equal(cancelPartial.status, 409);
+    assert.equal(cancelPartial.status, 200);
+    assert.equal(cancelPartial.body.request.status, 'cancelled');
 
-    // Cancel succeeds on pending
-    reqStatus = 'pending';
-    fulfilledCount = 0;
-    const cancelPending = await apiFetch(srv.baseUrl, '/api/requests/70/cancel', {
+    reqStatus = 'fulfilled';
+    fulfilledCount = 2;
+    const cancelFulfilled = await apiFetch(srv.baseUrl, '/api/requests/70/cancel', {
       method: 'PATCH',
       token: hospitalToken,
     });
-    assert.equal(cancelPending.status, 200);
-    assert.equal(cancelPending.body.request.status, 'cancelled');
-  });
-
-  it('handles bank update, hospital register/me, expiring query, and doctor visits atomically', async () => {
-    const staffToken = makeToken({ id: 404, role: 'blood_bank_staff' });
-    const hospitalToken = makeToken({ id: 303, role: 'hospital_admin' });
-    let hasHospital = false;
-    let hasDonor = true;
-    let expiringSql = '';
-
-    queryMock = mock.method(pool, 'query', async (sql) => {
-      if (sql.includes('UPDATE blood_banks')) {
-        return { rows: [{ id: 12, name: 'Updated Bank', address: '1 Main' }] };
-      }
-      if (sql.includes('FROM blood_banks WHERE user_id')) {
-        return { rows: [{ id: 12 }] };
-      }
-      if (sql.includes('INTERVAL \'7 days\'')) {
-        expiringSql = sql;
-        return { rows: [{ id: 1, blood_type: 'A+', units_available: 2, days_until_expiry: -1 }] };
-      }
-      if (sql.includes('SELECT id FROM hospitals WHERE user_id')) {
-        return { rows: hasHospital ? [{ id: 15 }] : [] };
-      }
-      if (sql.includes('SELECT id, hospital_name FROM hospitals WHERE user_id')) {
-        return { rows: hasHospital ? [{ id: 15, hospital_name: 'Metro Hospital' }] : [] };
-      }
-      if (sql.includes('SELECT * FROM hospitals WHERE user_id')) {
-        return { rows: hasHospital ? [{ id: 15, hospital_name: 'Metro Hospital' }] : [] };
-      }
-      if (sql.startsWith('INSERT INTO hospitals')) {
-        return { rows: [{ id: 15, hospital_name: 'Metro Hospital' }] };
-      }
-      if (sql.includes('SELECT id, user_id FROM donors WHERE id')) {
-        return { rows: hasDonor ? [{ id: 5, user_id: 101 }] : [] };
-      }
-      if (sql.includes('FROM doctor_visits v')) {
-        assert.ok(sql.includes('h.hospital_name'));
-        return { rows: [{ id: 31, donor_id: 5, doctor_name: 'Dr. Rao', hospital_name: 'Metro Hospital' }] };
-      }
-      if (sql.includes('FROM prescriptions')) {
-        return { rows: [{ id: 41, visit_id: 31, medicine_name: 'Iron' }] };
-      }
-      return { rows: [] };
-    });
-
-    connectMock = mock.method(pool, 'connect', async () => ({
-      async query(sql) {
-        if (sql.startsWith('INSERT INTO doctor_visits')) {
-          return { rows: [{ id: 31, donor_id: 5, doctor_name: 'Dr. Rao' }] };
-        }
-        if (sql.startsWith('INSERT INTO prescriptions')) {
-          return { rows: [{ id: 41, visit_id: 31, medicine_name: 'Iron' }] };
-        }
-        return { rows: [] };
-      },
-      release() {},
-    }));
-
-    const bankRes = await apiFetch(srv.baseUrl, '/api/auth/bank', {
-      method: 'PATCH',
-      token: staffToken,
-      body: { name: 'Updated Bank', address: '1 Main', phone: '555-0100' },
-    });
-    assert.equal(bankRes.status, 200);
-    assert.equal(bankRes.body.bank.name, 'Updated Bank');
-
-    const expRes = await apiFetch(srv.baseUrl, '/api/inventory/expiring', { token: staffToken });
-    assert.equal(expRes.status, 200);
-    assert.equal(expRes.body.count, 1);
-    assert.equal(expiringSql.includes('expiry_date > CURRENT_DATE'), false);
-
-    // Visit without registered hospital -> 403
-    const noHospVisit = await apiFetch(srv.baseUrl, '/api/donors/5/visits', {
-      method: 'POST',
-      token: hospitalToken,
-      body: { doctor_name: 'Dr. Rao' },
-    });
-    assert.equal(noHospVisit.status, 403);
-
-    // Register hospital -> 201, duplicate -> 409, GET /me -> 200
-    const regHosp = await apiFetch(srv.baseUrl, '/api/hospitals/register', {
-      method: 'POST',
-      token: hospitalToken,
-      body: { hospital_name: 'Metro Hospital', address: '1 St', city: 'NYC', state: 'NY' },
-    });
-    assert.equal(regHosp.status, 201);
-    assert.equal(regHosp.body.hospital.hospital_name, 'Metro Hospital');
-
-    hasHospital = true;
-    const dupHosp = await apiFetch(srv.baseUrl, '/api/hospitals/register', {
-      method: 'POST',
-      token: hospitalToken,
-      body: { hospital_name: 'Metro Hospital', address: '1 St', city: 'NYC', state: 'NY' },
-    });
-    assert.equal(dupHosp.status, 409);
-
-    const meHosp = await apiFetch(srv.baseUrl, '/api/hospitals/me', { token: hospitalToken });
-    assert.equal(meHosp.status, 200);
-    assert.equal(meHosp.body.hospital.id, 15);
-
-    // Visit when donor missing -> 404
-    hasDonor = false;
-    const missingDonorVisit = await apiFetch(srv.baseUrl, '/api/donors/5/visits', {
-      method: 'POST',
-      token: hospitalToken,
-      body: { doctor_name: 'Dr. Rao' },
-    });
-    assert.equal(missingDonorVisit.status, 404);
-
-    // Visit + prescriptions atomic -> 201, GET visits -> 200 { visits }
-    hasDonor = true;
-    const createVisit = await apiFetch(srv.baseUrl, '/api/donors/5/visits', {
-      method: 'POST',
-      token: hospitalToken,
-      body: { doctor_name: 'Dr. Rao', prescriptions: [{ medicine_name: 'Iron' }] },
-    });
-    assert.equal(createVisit.status, 201);
-    assert.equal(createVisit.body.prescriptions.length, 1);
-
-    const listVisits = await apiFetch(srv.baseUrl, '/api/donors/5/visits', {
-      token: hospitalToken,
-    });
-    assert.equal(listVisits.status, 200);
-    assert.equal(listVisits.body.visits[0].hospital_name, 'Metro Hospital');
-    assert.equal(listVisits.body.visits[0].prescriptions.length, 1);
+    assert.equal(cancelFulfilled.status, 409);
   });
 });

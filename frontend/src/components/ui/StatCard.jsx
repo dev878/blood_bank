@@ -1,59 +1,78 @@
-import Card from './Card';
+export function LedgerStrip({ items = [], cols = 4, className = '' }) {
+  const colClass =
+    cols === 3
+      ? 'lg:grid-cols-3'
+      : cols === 2
+        ? 'lg:grid-cols-2'
+        : 'lg:grid-cols-4';
 
-const TONE_STYLES = {
-  crimson: 'text-[#DC2626] bg-[#FEF2F2] border-red-100',
-  emerald: 'text-[#059669] bg-emerald-50 border-emerald-100',
-  amber: 'text-[#D97706] bg-amber-50 border-amber-100',
-  info: 'text-[#0284C7] bg-sky-50 border-sky-100',
-  slate: 'text-[#475569] bg-[#F1F5F9] border-[#E2E8F0]',
-};
-
-const VALUE_TONES = {
-  crimson: 'text-[#DC2626]',
-  emerald: 'text-[#059669]',
-  amber: 'text-[#D97706]',
-  info: 'text-[#0284C7]',
-  slate: 'text-[#0F172A]',
-};
-
-export default function StatCard({
-  label,
-  value,
-  sublabel,
-  icon: Icon,
-  tone = 'slate',
-  className = '',
-}) {
   return (
-    <Card className={['p-5', className].filter(Boolean).join(' ')}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs font-medium uppercase tracking-wider text-[#64748B]">
-            {label}
-          </p>
-          <p
-            className={[
-              'mt-2 text-2xl font-bold tracking-tight tabular-nums',
-              VALUE_TONES[tone] || VALUE_TONES.slate,
-            ].join(' ')}
-          >
-            {value}
-          </p>
-          {sublabel && (
-            <p className="mt-1 text-xs text-[#64748B] truncate">{sublabel}</p>
-          )}
-        </div>
-        {Icon && (
-          <div
-            className={[
-              'h-9 w-9 rounded-lg border flex items-center justify-center shrink-0',
-              TONE_STYLES[tone] || TONE_STYLES.slate,
-            ].join(' ')}
-          >
-            <Icon className="h-4 w-4" />
-          </div>
-        )}
-      </div>
-    </Card>
+    <div
+      className={[
+        'border-y border-[#E5E5E5] bg-white grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-[#E5E5E5]',
+        colClass,
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      {items.map((item, idx) => (
+        <LedgerCell
+          key={item.eyebrow || idx}
+          index={item.index ?? String(idx + 1).padStart(2, '0')}
+          eyebrow={item.eyebrow}
+          value={item.value}
+          sublabel={item.sublabel}
+          tone={item.tone}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function LedgerCell({ index, eyebrow, value, sublabel, tone = 'default' }) {
+  const valueTone =
+    tone === 'crimson'
+      ? 'text-[#DC2626]'
+      : tone === 'emerald'
+        ? 'text-[#059669]'
+        : tone === 'amber'
+          ? 'text-[#D97706]'
+          : 'text-[#1C1D20]';
+
+  const formattedEyebrow = index ? `${index} / ${eyebrow}` : eyebrow;
+
+  return (
+    <div className="py-5 px-4 sm:px-5 first:pl-0 last:pr-0 min-w-0">
+      <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#6B6E75] truncate">
+        {formattedEyebrow}
+      </p>
+      <p
+        className={[
+          'mt-2 font-display text-2xl sm:text-[28px] font-semibold tracking-tight tabular-nums leading-none',
+          valueTone,
+        ].join(' ')}
+      >
+        {value}
+      </p>
+      {sublabel && (
+        <p className="mt-2 text-xs text-[#6B6E75] truncate">{sublabel}</p>
+      )}
+    </div>
+  );
+}
+
+export default function StatCard({ label, value, sublabel, tone = 'default', className = '' }) {
+  return (
+    <div
+      className={[
+        'border border-[#E5E5E5] bg-white rounded-xl p-5 shadow-none',
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      <LedgerCell eyebrow={label} value={value} sublabel={sublabel} tone={tone} />
+    </div>
   );
 }

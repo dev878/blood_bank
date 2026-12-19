@@ -99,6 +99,20 @@ async function run() {
   const donorId = donorProfile.donor.id;
   console.log('Donor profile created:', donorId);
 
+  await request('POST', '/donors/me/screening', {
+    token: donorToken,
+    body: {
+      answers: {
+        weightOk: true,
+        recentFeverOrInfection: false,
+        recentSurgeryOrTattoo: false,
+        onAntibioticsOrMeds: false,
+        feelWellToday: true,
+      },
+    },
+  });
+  console.log('Pre-donation screening passed!');
+
   await request('PATCH', `/donors/${donorId}/approve`, { token: staffToken, body: {} });
   console.log('Donor approved!');
 
@@ -106,12 +120,20 @@ async function run() {
     token: staffToken,
     body: {
       donor_id: donorId,
-      units: 2,
+      component_type: 'PRBC',
+      units: 1,
       donation_type: 'voluntary',
       hemoglobin_reading: 13.5,
+      tti_cleared: false,
     },
   });
-  console.log('Donation recorded:', donation.donation.id);
+  console.log('Donation recorded in quarantine:', donation.donation.id);
+
+  await request('PATCH', `/inventory/${donation.inventory.id}/tti`, {
+    token: staffToken,
+    body: { result: 'cleared' },
+  });
+  console.log('Inventory TTI cleared:', donation.inventory.id);
 
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
   const createdReq = await request('POST', '/requests', {
@@ -120,11 +142,17 @@ async function run() {
       urgency: 'urgent',
       patient_name: 'Bob Patient',
       required_by: tomorrow,
-      requests: [{ blood_group: 'O+', units_required: 1 }],
+      requests: [{ blood_group: 'O+', component_type: 'PRBC', units_required: 1 }],
     },
   });
   const reqId = createdReq.requests[0].id;
   console.log('Blood request created:', reqId);
+
+  await request('PATCH', `/requests/${reqId}/reserve`, {
+    token: staffToken,
+    body: { units: 1, crossmatch_notes: 'IS + AHG negative' },
+  });
+  console.log('Cross-match reservation created!');
 
   const fulfilled = await request('PATCH', `/requests/${reqId}/fulfill`, {
     token: staffToken,
@@ -132,8 +160,16 @@ async function run() {
   });
   console.log('Request fulfilled. Status:', fulfilled.request.status);
 
+  const dispatches = await request('GET', `/requests/${reqId}/dispatches`, { token: adminToken });
+  console.log('Dispatches logged:', dispatches.dispatches.length);
+
   const notifications = await request('GET', '/notifications', { token: adminToken });
   console.log('Admin unread notifications:', notifications.unread_count);
+
+  const demoStaff = await request('POST', '/auth/demo', {
+    body: { role: 'blood_bank_staff' },
+  });
+  console.log('Demo sandbox verified:', demoStaff.user.email);
 
   console.log('ALL E2E SMOKE CHECKS PASSED');
 }

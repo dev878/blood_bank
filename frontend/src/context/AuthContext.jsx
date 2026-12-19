@@ -51,12 +51,15 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  const login = useCallback((userData, jwtToken) => {
-    setTokenGetter(() => jwtToken);
-    setUser(userData);
-    setToken(jwtToken);
-    persistSession(userData, jwtToken);
-  }, [persistSession]);
+  const login = useCallback(
+    (userData, jwtToken) => {
+      setTokenGetter(() => jwtToken);
+      setUser(userData);
+      setToken(jwtToken);
+      persistSession(userData, jwtToken);
+    },
+    [persistSession]
+  );
 
   const logout = useCallback(() => {
     setTokenGetter(() => null);
@@ -65,12 +68,42 @@ export function AuthProvider({ children }) {
     clearSession();
   }, [clearSession]);
 
-  const register = useCallback((userData, jwtToken) => {
-    setTokenGetter(() => jwtToken);
-    setUser(userData);
-    setToken(jwtToken);
-    persistSession(userData, jwtToken);
+  const register = useCallback(
+    (userData, jwtToken) => {
+      setTokenGetter(() => jwtToken);
+      setUser(userData);
+      setToken(jwtToken);
+      persistSession(userData, jwtToken);
+    },
+    [persistSession]
+  );
+
+  const refreshUser = useCallback(async () => {
+    try {
+      const res = await authAPI.me();
+      if (res?.user) {
+        setUser(res.user);
+        const currentToken = readStoredToken();
+        persistSession(res.user, currentToken);
+        return res.user;
+      }
+    } catch {
+      // ignore transient failures
+    }
+    return null;
   }, [persistSession]);
+
+  const updateUserPatch = useCallback(
+    (patch) => {
+      setUser((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, ...patch };
+        persistSession(next, readStoredToken());
+        return next;
+      });
+    },
+    [persistSession]
+  );
 
   useEffect(() => {
     setTokenGetter(() => token);
@@ -85,7 +118,7 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     let active = true;
     const storedToken = readStoredToken();
-    if (!storedToken) return;
+    if (!storedToken) return undefined;
 
     setCheckingSession(true);
     authAPI
@@ -121,6 +154,8 @@ export function AuthProvider({ children }) {
         login,
         logout,
         register,
+        refreshUser,
+        updateUserPatch,
       }}
     >
       {children}

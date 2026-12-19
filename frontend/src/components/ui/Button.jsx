@@ -2,17 +2,19 @@ import { Loader2 } from 'lucide-react';
 
 const VARIANT_CLASSES = {
   primary:
-    'bg-[#DC2626] text-white hover:bg-[#B91C1C] border border-transparent shadow-xs focus-visible:ring-red-600',
+    'bg-[#DC2626] text-white hover:bg-[#991B1B] border border-transparent focus-visible:ring-[#DC2626]',
+  dark:
+    'bg-[#1C1D20] text-white hover:bg-[#2E3036] border border-transparent focus-visible:ring-[#1C1D20]',
   secondary:
-    'bg-white text-[#0F172A] border border-[#CBD5E1] hover:bg-[#F8FAFC] hover:border-[#94A3B8] focus-visible:ring-slate-400',
+    'bg-white text-[#1C1D20] border border-[#E5E5E5] hover:border-[#1C1D20] hover:bg-[#F3F4F6] focus-visible:ring-[#1C1D20]',
   ghost:
-    'bg-transparent text-[#475569] border border-transparent hover:bg-[#F1F5F9] hover:text-[#0F172A] focus-visible:ring-slate-400',
+    'bg-transparent text-[#475569] border border-transparent hover:bg-[#F3F4F6] hover:text-[#1C1D20] focus-visible:ring-[#1C1D20]',
   danger:
-    'bg-[#E11D48] text-white hover:bg-[#BE123C] border border-transparent shadow-xs focus-visible:ring-rose-600',
+    'bg-[#DC2626] text-white hover:bg-[#991B1B] border border-transparent focus-visible:ring-[#DC2626]',
   dangerOutline:
-    'bg-white text-[#E11D48] border border-rose-200 hover:bg-rose-50 hover:border-rose-300 focus-visible:ring-rose-600',
+    'bg-white text-[#DC2626] border border-[#E5E5E5] hover:border-[#DC2626] hover:bg-[#F3F4F6] focus-visible:ring-[#DC2626]',
   success:
-    'bg-[#059669] text-white hover:bg-[#047857] border border-transparent shadow-xs focus-visible:ring-emerald-600',
+    'bg-[#1C1D20] text-white hover:bg-[#059669] border border-transparent focus-visible:ring-[#059669]',
 };
 
 const SIZE_CLASSES = {
@@ -40,9 +42,9 @@ export default function Button({
       type={type}
       disabled={isDisabled}
       className={[
-        'inline-flex items-center justify-center font-medium transition-colors duration-150 cursor-pointer',
+        'inline-flex items-center justify-center font-medium transition-colors duration-150 cursor-pointer whitespace-nowrap',
         'focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2',
-        'disabled:opacity-55 disabled:cursor-not-allowed',
+        'disabled:opacity-50 disabled:cursor-not-allowed',
         VARIANT_CLASSES[variant] || VARIANT_CLASSES.primary,
         SIZE_CLASSES[size] || SIZE_CLASSES.md,
         fullWidth ? 'w-full' : '',
@@ -52,7 +54,7 @@ export default function Button({
         .join(' ')}
       {...props}
     >
-      {loading && <Loader2 className="h-4 w-4 animate-spin shrink-0" />}
+      {loading && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
       {children}
     </button>
   );

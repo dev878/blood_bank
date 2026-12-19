@@ -1,21 +1,22 @@
-export default function BloodBridgeMark({ className = 'h-7 w-7' }) {
+export default function BloodBridgeMark({ className = 'h-6 w-6' }) {
   return (
     <svg
-      viewBox="0 0 32 32"
+      viewBox="0 0 28 28"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
       aria-hidden="true"
     >
-      <rect width="32" height="32" rx="8" fill="#DC2626" />
       <path
-        d="M16 6.5C16 6.5 9.75 13.7 9.75 18.25C9.75 21.7 12.55 24.5 16 24.5C19.45 24.5 22.25 21.7 22.25 18.25C22.25 13.7 16 6.5 16 6.5Z"
-        fill="#FFFFFF"
+        d="M14 2.75C14 2.75 6.25 11.4 6.25 17.25C6.25 21.53 9.72 25 14 25C18.28 25 21.75 21.53 21.75 17.25C21.75 11.4 14 2.75 14 2.75Z"
+        stroke="#1C1D20"
+        strokeWidth="1.65"
+        strokeLinejoin="round"
       />
       <path
-        d="M16 14.25V20.25M13 17.25H19"
+        d="M14 13.75V20.25M10.75 17H17.25"
         stroke="#DC2626"
-        strokeWidth="2.1"
+        strokeWidth="1.8"
         strokeLinecap="round"
       />
     </svg>

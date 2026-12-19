@@ -10,6 +10,7 @@ router.use(verifyToken);
 // Donor self-service
 router.post('/', requireRole('donor'), ctrl.createDonor);
 router.get('/me', requireRole('donor'), ctrl.getMyDonorProfile);
+router.post('/me/screening', requireRole('donor'), ctrl.submitScreening);
 
 // Clinical lookup by email or ABHA ID (must precede /:id)
 router.get('/lookup', requireRole('hospital_admin', 'blood_bank_staff'), ctrl.lookupDonor);
@@ -19,15 +20,12 @@ router.get('/', requireRole('blood_bank_staff'), ctrl.listDonors);
 router.patch('/:id/approve', requireRole('blood_bank_staff'), ctrl.approveDonor);
 router.patch('/:id/defer', requireRole('blood_bank_staff'), ctrl.deferDonor);
 router.patch('/:id/notes', requireRole('blood_bank_staff'), ctrl.updateStaffNotes);
-router.patch('/:id/rating', requireRole('blood_bank_staff'), ctrl.rateDonor);
 
-// Restricted donor + staff profile & eligibility
+// Restricted donor + staff profile & eligibility (hospital_admin intentionally excluded)
 router.get('/:id', requireRole('donor', 'blood_bank_staff'), ctrl.getDonor);
 router.get('/:id/eligibility', requireRole('donor', 'blood_bank_staff'), ctrl.getEligibility);
 
-// Health passport & medical visits
-router.get('/:id/health-passport', requireRole('donor', 'blood_bank_staff', 'hospital_admin'), getHealthPassport);
-router.get('/:id/visits', requireRole('donor', 'blood_bank_staff', 'hospital_admin'), ctrl.getDoctorVisits);
-router.post('/:id/visits', requireRole('hospital_admin'), ctrl.addDoctorVisit);
+// Health passport (restricted to donor self or blood bank staff)
+router.get('/:id/health-passport', requireRole('donor', 'blood_bank_staff'), getHealthPassport);
 
 module.exports = router;

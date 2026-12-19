@@ -8,8 +8,9 @@ COPY frontend/package.json ./frontend/
 
 RUN npm ci --omit=dev --ignore-scripts
 
-# Copy modular monolith backend
+# Copy modular monolith backend and compatibility shim
 COPY backend ./backend
+COPY gateway.js ./
 
 ENV NODE_ENV=production
 ENV PORT=10000

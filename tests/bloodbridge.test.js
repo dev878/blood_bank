@@ -9,23 +9,30 @@ const {
   DONATION_GAP_DAYS,
   checkEligibility,
   calculateNextEligibleDate,
+  isTimedDeferralExpired,
+  autoUnlockExpiredDeferral,
 } = require('../backend/src/utils/eligibility');
 
 const {
   VALID_BLOOD_TYPES,
   VALID_ROLES,
+  VALID_COMPONENT_TYPES,
+  COMPONENT_SHELF_LIFE_DAYS,
+  VALID_INVENTORY_STATUSES,
   parsePositiveInt,
   clampLimit,
   isValidEmail,
   isValidAbhaId,
   parseFiniteNumber,
+  parseCalendarDate,
 } = require('../backend/src/utils/validators');
 
+const env = require('../backend/src/config/env');
 const {
   resolveJwtSecret,
   resolveConnectionString,
   isOriginAllowed,
-} = require('../backend/src/config/env');
+} = env;
 
 const { shouldUseSsl } = require('../backend/src/config/db');
 const { verifyToken, requireRole } = require('../backend/src/middleware/auth');
@@ -83,6 +90,47 @@ describe('Eligibility Utilities', () => {
     const diffDays = Math.round((next - new Date(base)) / (1000 * 60 * 60 * 24));
     assert.equal(diffDays, 56);
   });
+
+  it('detects and auto-unlocks expired timed deferrals strictly < today UTC', async () => {
+    const yesterday = new Date();
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const tomorrow = new Date();
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+    const todayStr = new Date().toISOString().slice(0, 10);
+
+    assert.equal(
+      isTimedDeferralExpired({ status: 'deferred', deferral_until: yesterday.toISOString().slice(0, 10) }),
+      true
+    );
+    assert.equal(
+      isTimedDeferralExpired({ status: 'deferred', deferral_until: todayStr }),
+      false
+    );
+    assert.equal(
+      isTimedDeferralExpired({ status: 'deferred', deferral_until: tomorrow.toISOString().slice(0, 10) }),
+      false
+    );
+    assert.equal(
+      isTimedDeferralExpired({ status: 'deferred', deferral_until: null }),
+      false
+    );
+
+    let updated = false;
+    const fakeDb = {
+      async query(sql) {
+        if (sql.includes("SET status = 'eligible'")) updated = true;
+        return { rows: [] };
+      },
+    };
+    const unlocked = await autoUnlockExpiredDeferral(
+      { id: 7, status: 'deferred', deferral_until: yesterday.toISOString().slice(0, 10), deferral_reason: 'Fever' },
+      fakeDb
+    );
+    assert.equal(updated, true);
+    assert.equal(unlocked.status, 'eligible');
+    assert.equal(unlocked.deferral_until, null);
+    assert.equal(unlocked.deferral_reason, null);
+  });
 });
 
 describe('Input Validators', () => {
@@ -118,6 +166,28 @@ describe('Input Validators', () => {
     assert.equal(parseFiniteNumber(null), null);
     assert.equal(parseFiniteNumber(Infinity), null);
     assert.equal(parseFiniteNumber(NaN), null);
+  });
+
+  it('strictly parses calendar dates and rejects rollover dates like 2020-02-31', () => {
+    assert.equal(parseCalendarDate('2020-02-31'), null);
+    assert.equal(parseCalendarDate('2021-02-29'), null);
+    assert.equal(parseCalendarDate('2025-04-31'), null);
+    assert.equal(parseCalendarDate('not-a-date'), null);
+
+    const leap = parseCalendarDate('2020-02-29');
+    assert.ok(leap instanceof Date);
+    assert.equal(leap.toISOString().slice(0, 10), '2020-02-29');
+    assert.equal(parseCalendarDate('2026-04-15T10:30:00.000Z').toISOString().slice(0, 10), '2026-04-15');
+  });
+
+  it('defines clinical component shelf lives and extended inventory statuses', () => {
+    assert.deepEqual(VALID_COMPONENT_TYPES, ['Whole Blood', 'PRBC', 'Platelets', 'FFP']);
+    assert.equal(COMPONENT_SHELF_LIFE_DAYS['Whole Blood'], 35);
+    assert.equal(COMPONENT_SHELF_LIFE_DAYS.PRBC, 42);
+    assert.equal(COMPONENT_SHELF_LIFE_DAYS.Platelets, 5);
+    assert.equal(COMPONENT_SHELF_LIFE_DAYS.FFP, 365);
+    assert.ok(VALID_INVENTORY_STATUSES.includes('quarantine'));
+    assert.ok(VALID_INVENTORY_STATUSES.includes('discarded'));
   });
 });
 
@@ -167,6 +237,21 @@ describe('Environment & SSL Config Guards', () => {
     } finally {
       if (prevAllowed === undefined) delete process.env.ALLOWED_ORIGINS;
       else process.env.ALLOWED_ORIGINS = prevAllowed;
+    }
+  });
+
+  it('gates enableDemoSandbox on ENABLE_DEMO_SANDBOX (default true unless false)', () => {
+    const prevDemo = process.env.ENABLE_DEMO_SANDBOX;
+    try {
+      delete process.env.ENABLE_DEMO_SANDBOX;
+      assert.equal(env.enableDemoSandbox, true);
+      process.env.ENABLE_DEMO_SANDBOX = 'false';
+      assert.equal(env.enableDemoSandbox, false);
+      process.env.ENABLE_DEMO_SANDBOX = 'true';
+      assert.equal(env.enableDemoSandbox, true);
+    } finally {
+      if (prevDemo === undefined) delete process.env.ENABLE_DEMO_SANDBOX;
+      else process.env.ENABLE_DEMO_SANDBOX = prevDemo;
     }
   });
 });
@@ -270,5 +355,21 @@ describe('Migration Runner (schema_migrations, SHA-256, advisory lock)', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('verifies migration 014 runs outside transaction and gateway.js shim exists', () => {
+    const mig014Path = path.join(
+      __dirname,
+      '../backend/src/db/migrations/014_clinical_components_crossmatch_screening.sql'
+    );
+    const sql014 = fs.readFileSync(mig014Path, 'utf8');
+    assert.equal(requiresOutsideTransaction(sql014), true);
+    assert.ok(sql014.includes('inventory_reservations'));
+    assert.ok(sql014.includes("ADD VALUE IF NOT EXISTS 'quarantine'"));
+    assert.ok(sql014.includes("ADD VALUE IF NOT EXISTS 'discarded'"));
+
+    const gatewayPath = path.join(__dirname, '../gateway.js');
+    assert.equal(fs.existsSync(gatewayPath), true);
+    assert.ok(fs.readFileSync(gatewayPath, 'utf8').includes("require('./backend/src/server')"));
   });
 });

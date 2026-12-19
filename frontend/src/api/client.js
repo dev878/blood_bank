@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const API_URL = import.meta.env.VITE_API_URL || '/api';
+const API_URL = (import.meta.env.VITE_API_URL || '/api').trim().replace(/\/+$/, '');
 
 const api = axios.create({
   baseURL: API_URL,
@@ -31,7 +31,10 @@ api.interceptors.response.use(
   (error) => {
     const status = error.response?.status;
     const reqUrl = error.config?.url || '';
-    const isAuthRoute = reqUrl.includes('/auth/login') || reqUrl.includes('/auth/register');
+    const isAuthRoute =
+      reqUrl.includes('/auth/login') ||
+      reqUrl.includes('/auth/register') ||
+      reqUrl.includes('/auth/demo');
     if (status === 401 && !isAuthRoute && typeof onUnauthorized === 'function') {
       onUnauthorized();
     }

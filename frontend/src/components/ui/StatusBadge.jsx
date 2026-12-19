@@ -1,39 +1,57 @@
-const STATUS_STYLES = {
-  // Donor statuses
-  eligible: 'bg-emerald-50 text-[#059669] border-emerald-200',
-  pending_review: 'bg-amber-50 text-[#D97706] border-amber-200',
-  deferred: 'bg-rose-50 text-[#E11D48] border-rose-200',
-  inactive: 'bg-slate-100 text-[#64748B] border-[#E2E8F0]',
+const DOT_TONES = {
+  // Emerald (#059669)
+  eligible: 'bg-[#059669]',
+  available: 'bg-[#059669]',
+  cleared: 'bg-[#059669]',
+  passed: 'bg-[#059669]',
+  fulfilled: 'bg-[#059669]',
+  success: 'bg-[#059669]',
 
-  // Inventory statuses
-  available: 'bg-emerald-50 text-[#059669] border-emerald-200',
-  reserved: 'bg-sky-50 text-[#0284C7] border-sky-200',
-  dispatched: 'bg-slate-100 text-[#475569] border-[#E2E8F0]',
-  expired: 'bg-rose-50 text-[#E11D48] border-rose-200',
-  discarded: 'bg-rose-50 text-[#E11D48] border-rose-200',
+  // Amber (#D97706)
+  pending_review: 'bg-[#D97706]',
+  pending: 'bg-[#D97706]',
+  partially_fulfilled: 'bg-[#D97706]',
+  reserved: 'bg-[#D97706]',
+  quarantine: 'bg-[#D97706]',
+  urgent: 'bg-[#D97706]',
+  warning: 'bg-[#D97706]',
 
-  // Request statuses
-  pending: 'bg-amber-50 text-[#D97706] border-amber-200',
-  partially_fulfilled: 'bg-sky-50 text-[#0284C7] border-sky-200',
-  fulfilled: 'bg-emerald-50 text-[#059669] border-emerald-200',
-  cancelled: 'bg-slate-100 text-[#64748B] border-[#E2E8F0]',
+  // Crimson (#DC2626)
+  deferred: 'bg-[#DC2626]',
+  critical: 'bg-[#DC2626]',
+  expired: 'bg-[#DC2626]',
+  discarded: 'bg-[#DC2626]',
+  reactive: 'bg-[#DC2626]',
+  overdue: 'bg-[#DC2626]',
+  danger: 'bg-[#DC2626]',
 
-  // Urgency levels
-  routine: 'bg-sky-50 text-[#0284C7] border-sky-200',
-  urgent: 'bg-amber-50 text-[#D97706] border-amber-200',
-  critical: 'bg-[#FEF2F2] text-[#DC2626] border-red-200',
-
-  // Generic tones
-  success: 'bg-emerald-50 text-[#059669] border-emerald-200',
-  warning: 'bg-amber-50 text-[#D97706] border-amber-200',
-  danger: 'bg-rose-50 text-[#E11D48] border-rose-200',
-  info: 'bg-sky-50 text-[#0284C7] border-sky-200',
-  neutral: 'bg-slate-100 text-[#64748B] border-[#E2E8F0]',
+  // Muted (#6B6E75)
+  inactive: 'bg-[#6B6E75]',
+  dispatched: 'bg-[#6B6E75]',
+  cancelled: 'bg-[#6B6E75]',
+  routine: 'bg-[#6B6E75]',
+  info: 'bg-[#6B6E75]',
+  neutral: 'bg-[#6B6E75]',
 };
+
+export function BloodGroupTag({ group, className = '' }) {
+  return (
+    <span
+      className={[
+        'inline-flex items-center justify-center rounded border border-[#E5E5E5] bg-[#F3F4F6] px-2 py-0.5 font-mono text-xs font-medium text-[#1C1D20] tabular-nums whitespace-nowrap',
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      {group || '—'}
+    </span>
+  );
+}
 
 export default function StatusBadge({ status, label, className = '' }) {
   const key = String(status || 'neutral').toLowerCase();
-  const styles = STATUS_STYLES[key] || STATUS_STYLES.neutral;
+  const dotClass = DOT_TONES[key] || DOT_TONES.neutral;
   const display =
     label ||
     String(status || '')
@@ -43,14 +61,14 @@ export default function StatusBadge({ status, label, className = '' }) {
   return (
     <span
       className={[
-        'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border whitespace-nowrap',
-        styles,
+        'inline-flex items-center gap-1.5 rounded-full border border-[#E5E5E5] bg-white px-2.5 py-0.5 font-mono text-[11px] text-[#1C1D20] whitespace-nowrap',
         className,
       ]
         .filter(Boolean)
         .join(' ')}
     >
-      {display}
+      <span className={['h-1.5 w-1.5 rounded-full shrink-0', dotClass].join(' ')} />
+      <span>{display}</span>
     </span>
   );
 }

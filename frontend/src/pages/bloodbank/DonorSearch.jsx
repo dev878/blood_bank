@@ -1,9 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Check, Search, Star, UserCheck, X } from 'lucide-react';
+import { Check, Search, UserCheck, X } from 'lucide-react';
 import * as donorAPI from '../../api/donor';
+import { BLOOD_TYPES } from '../../utils/roles';
+import { formatClinicalDate } from '../../utils/date';
 import Button from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
-import StatusBadge from '../../components/ui/StatusBadge';
+import StatusBadge, { BloodGroupTag } from '../../components/ui/StatusBadge';
 import EmptyState from '../../components/ui/EmptyState';
 import Modal from '../../components/ui/Modal';
 import { useToast } from '../../components/ui/ToastProvider';
@@ -14,16 +16,21 @@ import {
   textareaBaseClass,
 } from '../../components/ui/FormControls';
 
-const BLOOD_TYPES = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+const DEFERRAL_DURATIONS = [
+  { value: '7', label: '7 Days — Short-term illness / medication' },
+  { value: '14', label: '14 Days — Minor infection / recovery' },
+  { value: '56', label: '56 Days — Standard post-collection interval' },
+  { value: '90', label: '90 Days — Extended clinical observation' },
+  { value: 'permanent', label: 'Permanent — Indefinite medical deferral' },
+];
 
 function DonorInspector({
   donor,
   eligibility,
-  rating,
   staffNotes,
   setStaffNotes,
   actionLoading,
-  onRate,
+  notesLoading,
   onApprove,
   onOpenDefer,
   onSaveNotes,
@@ -35,34 +42,37 @@ function DonorInspector({
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-base font-semibold text-[#0F172A] truncate">
+          <h3 className="font-display text-base font-semibold text-[#1C1D20] truncate">
             {donor.full_name}
           </h3>
-          <p className="text-xs text-[#64748B] truncate">{donor.email}</p>
+          <p className="font-mono text-xs text-[#6B6E75] truncate">
+            {donor.email}
+            {donor.abha_id ? ` · ${donor.abha_id}` : ''}
+          </p>
         </div>
         {onClose && (
           <button
             type="button"
             onClick={onClose}
             aria-label="Close donor inspector"
-            className="p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-[#F1F5F9] cursor-pointer"
+            className="p-1.5 rounded-lg text-[#6B6E75] hover:text-[#1C1D20] hover:bg-[#F3F4F6] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-3 p-3.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
+      <div className="grid grid-cols-2 gap-3 p-3.5 rounded-lg bg-[#F3F4F6] border border-[#E5E5E5]">
         <div>
-          <span className="text-[11px] uppercase tracking-wider text-[#64748B]">
+          <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#6B6E75]">
             Blood Group
           </span>
-          <div className="text-lg font-bold text-[#DC2626] mt-0.5">
-            {donor.blood_type}
+          <div className="mt-1">
+            <BloodGroupTag group={donor.blood_type} />
           </div>
         </div>
         <div>
-          <span className="text-[11px] uppercase tracking-wider text-[#64748B]">
+          <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#6B6E75]">
             Status
           </span>
           <div className="mt-1">
@@ -70,15 +80,15 @@ function DonorInspector({
           </div>
         </div>
         <div>
-          <span className="text-[11px] uppercase tracking-wider text-[#64748B]">
+          <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#6B6E75]">
             Donations
           </span>
-          <div className="text-sm font-semibold text-[#0F172A] mt-0.5 tabular-nums">
+          <div className="font-mono text-sm font-medium text-[#1C1D20] mt-0.5 tabular-nums">
             {donor.total_donations || 0}
           </div>
         </div>
         <div>
-          <span className="text-[11px] uppercase tracking-wider text-[#64748B]">
+          <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#6B6E75]">
             Eligibility
           </span>
           <div className="mt-1">
@@ -94,38 +104,20 @@ function DonorInspector({
                 }
               />
             ) : (
-              <span className="text-xs text-[#64748B]">—</span>
+              <span className="text-xs text-[#6B6E75]">—</span>
             )}
           </div>
         </div>
-      </div>
-
-      {/* Staff Rating */}
-      <div>
-        <FieldLabel>Donor Reliability Rating</FieldLabel>
-        <div className="flex items-center gap-1">
-          {[1, 2, 3, 4, 5].map((star) => {
-            const active = star <= rating;
-            return (
-              <button
-                key={star}
-                type="button"
-                onClick={() => onRate(star)}
-                aria-label={`Rate ${star} out of 5 stars`}
-                className="p-1 rounded hover:bg-[#F1F5F9] cursor-pointer"
-              >
-                <Star
-                  className={[
-                    'h-4 w-4 transition-colors',
-                    active
-                      ? 'fill-[#D97706] text-[#D97706]'
-                      : 'text-slate-300',
-                  ].join(' ')}
-                />
-              </button>
-            );
-          })}
-        </div>
+        {donor.deferral_until && (
+          <div className="col-span-2 pt-2 border-t border-[#E5E5E5]">
+            <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#6B6E75]">
+              Deferred Until:{' '}
+            </span>
+            <span className="font-mono text-xs text-[#DC2626]">
+              {formatClinicalDate(donor.deferral_until)}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Eligibility Actions */}
@@ -154,7 +146,7 @@ function DonorInspector({
       </div>
 
       {/* Internal Staff Notes */}
-      <div className="pt-2 border-t border-[#E2E8F0]">
+      <div className="pt-3 border-t border-[#E5E5E5]">
         <FieldLabel htmlFor="inspector-staff-notes">
           Internal Staff Notes (Hidden from donor)
         </FieldLabel>
@@ -166,8 +158,13 @@ function DonorInspector({
           onChange={(e) => setStaffNotes(e.target.value)}
           placeholder="Clinical screening observations..."
         />
-        <div className="mt-2 flex justify-end">
-          <Button variant="secondary" size="sm" onClick={onSaveNotes}>
+        <div className="mt-2.5 flex justify-end">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onSaveNotes}
+            loading={notesLoading}
+          >
             Save Notes
           </Button>
         </div>
@@ -188,11 +185,12 @@ export default function DonorSearch() {
   const [selectedDonor, setSelectedDonor] = useState(null);
   const [eligibility, setEligibility] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [notesLoading, setNotesLoading] = useState(false);
   const [staffNotes, setStaffNotes] = useState('');
-  const [rating, setRating] = useState(0);
 
   // Defer modal
   const [deferModalOpen, setDeferModalOpen] = useState(false);
+  const [deferralDuration, setDeferralDuration] = useState('14');
   const [deferralReason, setDeferralReason] = useState('');
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 1024 : false
@@ -215,9 +213,12 @@ export default function DonorSearch() {
       if (statusFilter) params.status = statusFilter;
 
       const res = await donorAPI.listDonors(params);
-      setDonors(res.donors || []);
+      const list = res.donors || [];
+      setDonors(list);
+      return list;
     } catch {
       toast.error('Failed to load donors.');
+      return null;
     } finally {
       setLoading(false);
     }
@@ -230,8 +231,8 @@ export default function DonorSearch() {
   const selectDonor = async (donor) => {
     setSelectedDonor(donor);
     setStaffNotes(donor.staff_notes || '');
-    setRating(donor.staff_rating || 0);
     setDeferralReason('');
+    setDeferralDuration('14');
     try {
       const elig = await donorAPI.checkEligibility(donor.id);
       setEligibility(elig);
@@ -260,9 +261,14 @@ export default function DonorSearch() {
     if (!selectedDonor || !deferralReason.trim()) return;
     setActionLoading(true);
     try {
-      await donorAPI.deferDonor(selectedDonor.id, {
+      const payload = {
         deferral_reason: deferralReason.trim(),
-      });
+      };
+      if (deferralDuration !== 'permanent') {
+        payload.deferral_days = parseInt(deferralDuration, 10);
+      }
+
+      await donorAPI.deferDonor(selectedDonor.id, payload);
       toast.info(`${selectedDonor.full_name} has been deferred.`);
       setDeferModalOpen(false);
       setDeferralReason('');
@@ -277,35 +283,36 @@ export default function DonorSearch() {
 
   const handleSaveNotes = async () => {
     if (!selectedDonor) return;
+    setNotesLoading(true);
     try {
-      await donorAPI.updateNotes(selectedDonor.id, { staff_notes: staffNotes });
+      const res = await donorAPI.updateNotes(selectedDonor.id, {
+        staff_notes: staffNotes,
+      });
       toast.success('Internal staff notes saved.');
-      fetchDonors();
+      const updated = res?.donor
+        ? { ...selectedDonor, ...res.donor }
+        : { ...selectedDonor, staff_notes: staffNotes };
+      setSelectedDonor(updated);
+      setStaffNotes(updated.staff_notes || '');
+      await fetchDonors();
     } catch {
       toast.error('Failed to save staff notes.');
-    }
-  };
-
-  const handleRate = async (val) => {
-    if (!selectedDonor) return;
-    setRating(val);
-    try {
-      await donorAPI.rateDonor(selectedDonor.id, val);
-      toast.success(`Updated donor rating to ${val}/5.`);
-      fetchDonors();
-    } catch {
-      toast.error('Failed to update donor rating.');
+    } finally {
+      setNotesLoading(false);
     }
   };
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-[#0F172A] tracking-tight">
+        <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#6B6E75]">
+          Clinical Registry
+        </p>
+        <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#1C1D20] tracking-tight mt-0.5">
           Donor Registry
         </h1>
-        <p className="text-sm text-[#64748B] mt-0.5">
-          Search registered donors, verify clinical eligibility, and manage deferrals
+        <p className="text-xs text-[#6B6E75] mt-1">
+          Search registered donors, verify clinical eligibility, and manage temporary or permanent deferrals
         </p>
       </div>
 
@@ -313,7 +320,7 @@ export default function DonorSearch() {
       <Card className="p-4">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="relative">
-            <Search className="h-4 w-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="h-4 w-4 text-[#6B6E75] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               className={`${inputBaseClass} pl-9`}
@@ -359,7 +366,7 @@ export default function DonorSearch() {
       >
         <Card className="overflow-hidden">
           {loading ? (
-            <div className="p-8 text-center text-xs text-[#64748B]">
+            <div className="p-8 text-center font-mono text-xs text-[#6B6E75]">
               Loading donor registry...
             </div>
           ) : donors.length === 0 ? (
@@ -374,7 +381,7 @@ export default function DonorSearch() {
               <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                    <tr className="border-b border-[#E5E5E5] bg-[#F3F4F6] font-mono text-[11px] uppercase tracking-[0.06em] text-[#6B6E75]">
                       <th className="py-3 px-5">Donor</th>
                       <th className="py-3 px-4">Blood Type</th>
                       <th className="py-3 px-4">Status</th>
@@ -382,42 +389,36 @@ export default function DonorSearch() {
                       <th className="py-3 px-5 text-right">Action</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-[#E2E8F0] text-sm">
+                  <tbody className="divide-y divide-[#E5E5E5] text-sm">
                     {donors.map((d) => {
                       const isSelected = selectedDonor?.id === d.id;
                       return (
                         <tr
                           key={d.id}
                           className={
-                            isSelected ? 'bg-[#FEF2F2]/60' : 'hover:bg-[#F8FAFC]'
+                            isSelected ? 'bg-[#F3F4F6]' : 'hover:bg-[#F3F4F6]/50'
                           }
                         >
                           <td className="py-3 px-5">
-                            <div className="font-medium text-[#0F172A]">
+                            <div className="font-medium text-[#1C1D20]">
                               {d.full_name}
                             </div>
-                            <div className="text-xs text-[#64748B]">{d.email}</div>
+                            <div className="font-mono text-[11px] text-[#6B6E75]">
+                              {d.email}
+                            </div>
                           </td>
-                          <td className="py-3 px-4 font-bold text-[#DC2626]">
-                            {d.blood_type}
+                          <td className="py-3 px-4">
+                            <BloodGroupTag group={d.blood_type} />
                           </td>
                           <td className="py-3 px-4">
                             <StatusBadge status={d.status} />
                           </td>
-                          <td className="py-3 px-4 tabular-nums">
-                            <span className="font-medium text-[#0F172A]">
-                              {d.total_donations || 0}
-                            </span>
-                            {d.staff_rating ? (
-                              <span className="ml-2 inline-flex items-center gap-0.5 text-xs text-[#D97706]">
-                                <Star className="h-3 w-3 fill-[#D97706]" />
-                                {d.staff_rating}
-                              </span>
-                            ) : null}
+                          <td className="py-3 px-4 font-mono text-xs text-[#1C1D20] tabular-nums">
+                            {d.total_donations || 0}
                           </td>
                           <td className="py-3 px-5 text-right">
                             <Button
-                              variant={isSelected ? 'primary' : 'secondary'}
+                              variant={isSelected ? 'dark' : 'secondary'}
                               size="xs"
                               onClick={() => selectDonor(d)}
                             >
@@ -432,7 +433,7 @@ export default function DonorSearch() {
               </div>
 
               {/* Mobile Card List */}
-              <div className="md:hidden divide-y divide-[#E2E8F0]">
+              <div className="md:hidden divide-y divide-[#E5E5E5]">
                 {donors.map((d) => (
                   <div
                     key={d.id}
@@ -440,20 +441,18 @@ export default function DonorSearch() {
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm text-[#DC2626]">
-                          {d.blood_type}
-                        </span>
-                        <span className="font-medium text-sm text-[#0F172A] truncate">
+                        <BloodGroupTag group={d.blood_type} />
+                        <span className="font-medium text-sm text-[#1C1D20] truncate">
                           {d.full_name}
                         </span>
                       </div>
-                      <p className="text-xs text-[#64748B] truncate mt-0.5">
+                      <p className="font-mono text-[11px] text-[#6B6E75] truncate mt-1">
                         {d.email}
                       </p>
                       <div className="mt-2 flex items-center gap-2">
                         <StatusBadge status={d.status} />
-                        <span className="text-xs text-[#64748B] tabular-nums">
-                          {d.total_donations || 0} donations
+                        <span className="font-mono text-[11px] text-[#6B6E75] tabular-nums">
+                          {d.total_donations || 0} units
                         </span>
                       </div>
                     </div>
@@ -477,11 +476,10 @@ export default function DonorSearch() {
             <DonorInspector
               donor={selectedDonor}
               eligibility={eligibility}
-              rating={rating}
               staffNotes={staffNotes}
               setStaffNotes={setStaffNotes}
               actionLoading={actionLoading}
-              onRate={handleRate}
+              notesLoading={notesLoading}
               onApprove={handleApprove}
               onOpenDefer={() => setDeferModalOpen(true)}
               onSaveNotes={handleSaveNotes}
@@ -494,17 +492,18 @@ export default function DonorSearch() {
       {/* Mobile/Tablet Inspector Modal (< lg) */}
       <Modal
         open={Boolean(selectedDonor) && isMobileViewport}
-        onClose={() => setSelectedDonor(null)}
+        onClose={() => {
+          if (!deferModalOpen) setSelectedDonor(null);
+        }}
         title="Donor Clinical Review"
       >
         <DonorInspector
           donor={selectedDonor}
           eligibility={eligibility}
-          rating={rating}
           staffNotes={staffNotes}
           setStaffNotes={setStaffNotes}
           actionLoading={actionLoading}
-          onRate={handleRate}
+          notesLoading={notesLoading}
           onApprove={handleApprove}
           onOpenDefer={() => setDeferModalOpen(true)}
           onSaveNotes={handleSaveNotes}
@@ -518,11 +517,29 @@ export default function DonorSearch() {
         title="Defer Donor Eligibility"
         description={
           selectedDonor
-            ? `Specify clinical reason for deferring ${selectedDonor.full_name}`
+            ? `Specify deferral duration and clinical reason for ${selectedDonor.full_name}`
             : ''
         }
       >
         <form onSubmit={handleConfirmDefer} className="space-y-4">
+          <div>
+            <FieldLabel htmlFor="defer-duration" required>
+              Deferral Duration
+            </FieldLabel>
+            <select
+              id="defer-duration"
+              className={selectBaseClass}
+              value={deferralDuration}
+              onChange={(e) => setDeferralDuration(e.target.value)}
+            >
+              {DEFERRAL_DURATIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div>
             <FieldLabel htmlFor="defer-reason" required>
               Deferral Reason

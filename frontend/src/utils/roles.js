@@ -1,14 +1,18 @@
 export const ROLE_LABELS = {
   donor: 'Donor',
   hospital_admin: 'Hospital',
-  blood_bank_staff: 'Blood Bank Staff',
+  blood_bank_staff: 'Blood Bank',
 };
 
 export const ROLE_HOME_ROUTES = {
-  donor: '/donor/profile',
+  donor: '/donor/hub',
   hospital_admin: '/hospital/dashboard',
   blood_bank_staff: '/staff/dashboard',
 };
+
+export const BLOOD_TYPES = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+
+export const COMPONENT_TYPES = ['Whole Blood', 'PRBC', 'Platelets', 'FFP'];
 
 export function getRoleLabel(role) {
   return ROLE_LABELS[role] || 'User';

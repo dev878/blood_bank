@@ -74,6 +74,10 @@ function isOriginAllowed(origin) {
   return VERCEL_PREVIEW_RE.test(origin);
 }
 
+function isDemoSandboxEnabled() {
+  return (process.env.ENABLE_DEMO_SANDBOX || '').trim().toLowerCase() !== 'false';
+}
+
 function validateEnv() {
   resolveConnectionString();
   resolveJwtSecret();
@@ -89,5 +93,9 @@ module.exports = {
   getPort,
   getAllowedOrigins,
   isOriginAllowed,
+  isDemoSandboxEnabled,
+  get enableDemoSandbox() {
+    return isDemoSandboxEnabled();
+  },
   validateEnv,
 };

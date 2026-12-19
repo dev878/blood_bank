@@ -9,20 +9,27 @@ export default function Unauthorized() {
   const home = isAuthenticated ? getHomeRoute(user?.role) : '/login';
 
   return (
-    <div className="w-full max-w-md bg-white border border-[#E2E8F0] rounded-xl shadow-[var(--shadow-card)] p-6 text-center">
-      <div className="h-12 w-12 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center text-[#E11D48] mx-auto mb-4">
-        <ShieldAlert className="h-6 w-6" />
-      </div>
-      <h1 className="text-lg font-semibold text-[#0F172A]">Access Restricted</h1>
-      <p className="text-xs text-[#64748B] mt-1.5 leading-relaxed">
-        Your current account role does not have permission to view this clinical workspace.
-      </p>
-      <div className="mt-5 flex justify-center">
-        <Link to={home}>
-          <Button variant="primary" size="md">
-            Return to Workspace
-          </Button>
-        </Link>
+    <div className="min-h-dvh bg-white flex items-center justify-center p-6">
+      <div className="w-full max-w-md border border-[#E5E5E5] rounded-xl p-8 text-center">
+        <div className="h-11 w-11 rounded-full bg-[#F3F4F6] border border-[#E5E5E5] flex items-center justify-center text-[#DC2626] mx-auto mb-4">
+          <ShieldAlert className="h-5 w-5" />
+        </div>
+        <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#6B6E75]">
+          403 / Restricted
+        </p>
+        <h1 className="font-display text-lg font-semibold text-[#1C1D20] mt-1">
+          Access Restricted
+        </h1>
+        <p className="text-xs text-[#6B6E75] mt-2 leading-relaxed">
+          Your current account role does not have permission to view this clinical workspace.
+        </p>
+        <div className="mt-6 flex justify-center">
+          <Link to={home}>
+            <Button variant="primary" size="md">
+              Return to Workspace
+            </Button>
+          </Link>
+        </div>
       </div>
     </div>
   );

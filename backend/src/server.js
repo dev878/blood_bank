@@ -1,3 +1,4 @@
+const path = require('path');
 const { validateEnv, getPort } = require('./config/env');
 const { closePool } = require('./config/db');
 const { createApp } = require('./app');
@@ -39,7 +40,11 @@ function startServer() {
   return server;
 }
 
-if (require.main === module) {
+const isDirectEntry =
+  require.main === module ||
+  (require.main && require.main.filename === path.resolve(__dirname, '../../gateway.js'));
+
+if (isDirectEntry) {
   startServer();
 }
 

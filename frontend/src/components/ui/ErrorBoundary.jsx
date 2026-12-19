@@ -19,18 +19,18 @@ export default class ErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-dvh bg-[#F8FAFC] flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white border border-[#E2E8F0] rounded-xl p-6 text-center shadow-[var(--shadow-card)]">
-            <div className="h-11 w-11 rounded-full bg-rose-50 border border-rose-200 flex items-center justify-center text-[#E11D48] mx-auto mb-3">
-              <AlertTriangle className="h-5 w-5" />
+        <div className="min-h-dvh bg-white flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-white border border-[#E5E5E5] rounded-xl p-6 text-center">
+            <div className="h-10 w-10 rounded-full bg-[#F3F4F6] border border-[#E5E5E5] flex items-center justify-center text-[#DC2626] mx-auto mb-3">
+              <AlertTriangle className="h-4 w-4" />
             </div>
-            <h2 className="text-base font-semibold text-[#0F172A]">
+            <h2 className="font-display text-base font-semibold text-[#1C1D20]">
               Something went wrong
             </h2>
-            <p className="mt-1.5 text-xs text-[#64748B]">
+            <p className="mt-1.5 text-xs text-[#6B6E75]">
               {this.state.error?.message || 'An unexpected rendering error occurred.'}
             </p>
-            <div className="mt-4 flex justify-center gap-2">
+            <div className="mt-5 flex justify-center gap-2">
               <Button
                 variant="primary"
                 size="sm"

@@ -1,32 +1,34 @@
 :root {
-  /* Crisp Light Clinical Editorial Surface Palette */
-  --bg-canvas: #F8FAFC;
+  /* Editorial Clinical Surface Palette (modeled on portfolio craft edition) */
+  --bg-canvas: #FFFFFF;
   --bg-card: #FFFFFF;
-  --bg-muted: #F1F5F9;
-  --border-subtle: #E2E8F0;
-  --border-strong: #CBD5E1;
+  --bg-muted: #F3F4F6;
+  --bg-drawer: #1C1D20;
+  --border-drawer: #2E3036;
+  --border-subtle: #E5E5E5;
+  --border-strong: #D4D4D8;
 
   /* Ink Hierarchy */
-  --ink-primary: #0F172A;
+  --ink-primary: #1C1D20;
   --ink-secondary: #475569;
-  --ink-muted: #64748B;
+  --ink-muted: #6B6E75;
 
-  /* Crimson Pulse Accent */
+  /* Single Surgical Accent */
   --accent-primary: #DC2626;
-  --accent-hover: #B91C1C;
-  --accent-soft: #FEF2F2;
+  --accent-hover: #991B1B;
 
-  /* Semantic Clinical Signals */
+  /* Semantic Clinical Dot Signals */
   --semantic-emerald: #059669;
   --semantic-amber: #D97706;
-  --semantic-rose: #E11D48;
-  --semantic-info: #0284C7;
+  --semantic-crimson: #DC2626;
+  --semantic-muted: #6B6E75;
 
   /* Typography */
+  --font-display: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  /* Elevation */
-  --shadow-card: 0 1px 2px 0 rgba(15, 23, 42, 0.04), 0 1px 3px 0 rgba(15, 23, 42, 0.03);
-  --shadow-elevated: 0 10px 25px -5px rgba(15, 23, 42, 0.08), 0 4px 10px -6px rgba(15, 23, 42, 0.04);
+  /* Elevation — zero shadow on static cards; elevated strictly for Modals/Drawers/Toasts */
+  --shadow-card: none;
+  --shadow-elevated: 0 20px 50px -12px rgba(28, 29, 32, 0.18), 0 4px 12px -4px rgba(28, 29, 32, 0.08);
 }

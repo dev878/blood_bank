@@ -23,11 +23,8 @@ export const checkEligibility = getEligibility;
 export const getHealthPassport = (id) =>
   api.get(`/donors/${id}/health-passport`).then((res) => res.data);
 
-export const getVisits = (id) =>
-  api.get(`/donors/${id}/visits`).then((res) => res.data);
-
-export const addVisit = (id, data) =>
-  api.post(`/donors/${id}/visits`, data).then((res) => res.data);
+export const submitScreening = (payload) =>
+  api.post('/donors/me/screening', payload).then((res) => res.data);
 
 export const approveDonor = (id) =>
   api.patch(`/donors/${id}/approve`, {}).then((res) => res.data);
@@ -46,6 +43,3 @@ export const defer = deferDonor;
 
 export const updateNotes = (id, data) =>
   api.patch(`/donors/${id}/notes`, data).then((res) => res.data);
-
-export const rateDonor = (id, rating) =>
-  api.patch(`/donors/${id}/rating`, { rating }).then((res) => res.data);

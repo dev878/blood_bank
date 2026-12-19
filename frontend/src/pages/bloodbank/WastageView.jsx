@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
-import { AlertTriangle, CheckCircle2, FileWarning, Trash2 } from 'lucide-react';
+import { CheckCircle2, Trash2 } from 'lucide-react';
 import * as inventoryAPI from '../../api/inventory';
+import { formatClinicalDate, formatClinicalDateTime } from '../../utils/date';
 import Button from '../../components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
-import StatusBadge from '../../components/ui/StatusBadge';
+import StatusBadge, { BloodGroupTag } from '../../components/ui/StatusBadge';
 import EmptyState from '../../components/ui/EmptyState';
 import Modal from '../../components/ui/Modal';
 import { useToast } from '../../components/ui/ToastProvider';
@@ -61,8 +62,8 @@ export default function WastageView() {
   if (loading) {
     return (
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="h-72 rounded-xl bg-white border border-[#E2E8F0] animate-pulse" />
-        <div className="h-72 rounded-xl bg-white border border-[#E2E8F0] animate-pulse" />
+        <div className="h-72 rounded-xl border border-[#E5E5E5] animate-pulse" />
+        <div className="h-72 rounded-xl border border-[#E5E5E5] animate-pulse" />
       </div>
     );
   }
@@ -70,11 +71,14 @@ export default function WastageView() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-[#0F172A] tracking-tight">
+        <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#6B6E75]">
+          Hemovigilance &amp; Audit
+        </p>
+        <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#1C1D20] tracking-tight mt-0.5">
           Expiry &amp; Wastage Monitoring
         </h1>
-        <p className="text-sm text-[#64748B] mt-0.5">
-          Units nearing expiry within 7 days and immutable wastage audit log
+        <p className="text-xs text-[#6B6E75] mt-1">
+          Units nearing expiry within 7 days and immutable wastage audit trail
         </p>
       </div>
 
@@ -82,12 +86,9 @@ export default function WastageView() {
         {/* Expiry Alerts */}
         <Card>
           <CardHeader>
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-[#D97706]" />
-              <CardTitle>Expiry Alerts (Next 7 Days)</CardTitle>
-            </div>
+            <CardTitle>Expiry Alerts (Next 7 Days)</CardTitle>
             <StatusBadge
-              status={expiring.length > 0 ? 'danger' : 'success'}
+              status={expiring.length > 0 ? 'warning' : 'success'}
               label={`${expiring.length} ${expiring.length === 1 ? 'Batch' : 'Batches'}`}
             />
           </CardHeader>
@@ -102,14 +103,15 @@ export default function WastageView() {
               expiring.map((unit) => (
                 <div
                   key={unit.id}
-                  className="p-4 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  className="p-4 rounded-lg border border-[#E5E5E5] bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-base font-bold text-[#DC2626]">
-                        {unit.blood_type}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <BloodGroupTag group={unit.blood_type} />
+                      <span className="text-xs font-medium text-[#1C1D20]">
+                        {unit.component_type || 'Whole Blood'}
                       </span>
-                      <span className="font-mono text-xs text-[#64748B]">
+                      <span className="font-mono text-xs text-[#6B6E75]">
                         #{unit.id}
                       </span>
                       <StatusBadge
@@ -117,18 +119,18 @@ export default function WastageView() {
                         label={
                           unit.days_until_expiry <= 0
                             ? 'Expired'
-                            : `${unit.days_until_expiry}d left`
+                            : `${Math.ceil(unit.days_until_expiry)}d left`
                         }
                       />
                     </div>
-                    <p className="text-xs text-[#64748B] mt-1 tabular-nums">
-                      Expires {new Date(unit.expiry_date).toLocaleDateString()} &middot;{' '}
+                    <p className="font-mono text-[11px] text-[#6B6E75] mt-1.5 tabular-nums">
+                      Expires {formatClinicalDate(unit.expiry_date)} &middot;{' '}
                       {parseFloat(unit.units_available || 0).toFixed(0)} unit(s)
                     </p>
                   </div>
                   <Button
                     variant="dangerOutline"
-                    size="sm"
+                    size="xs"
                     onClick={() => {
                       setDiscardTarget(unit);
                       setDiscardReason(
@@ -136,7 +138,7 @@ export default function WastageView() {
                       );
                     }}
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-3 w-3" />
                     Discard Unit
                   </Button>
                 </div>
@@ -148,11 +150,8 @@ export default function WastageView() {
         {/* Wastage Audit Log */}
         <Card>
           <CardHeader>
-            <div className="flex items-center gap-2">
-              <FileWarning className="h-4 w-4 text-[#E11D48]" />
-              <CardTitle>Wastage Audit Trail</CardTitle>
-            </div>
-            <span className="text-xs text-[#64748B] tabular-nums">
+            <CardTitle>Wastage Audit Trail</CardTitle>
+            <span className="font-mono text-[11px] text-[#6B6E75] tabular-nums">
               {wastage.length} logged
             </span>
           </CardHeader>
@@ -167,21 +166,30 @@ export default function WastageView() {
               wastage.map((log) => (
                 <div
                   key={log.id}
-                  className="p-4 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] border-l-4 border-l-[#E11D48]"
+                  className="p-4 rounded-lg bg-white border border-[#E5E5E5] border-l-[3px] border-l-[#DC2626]"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-[#0F172A]">
-                      <span className="text-[#DC2626]">{log.blood_type}</span>{' '}
-                      unit discarded
-                    </span>
-                    <span className="text-[11px] text-[#64748B] tabular-nums">
-                      {new Date(log.created_at).toLocaleString()}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <BloodGroupTag group={log.blood_type} />
+                      <span className="font-mono text-xs font-medium text-[#1C1D20] tabular-nums">
+                        Batch #{log.inventory_id}
+                      </span>
+                      <span className="text-xs text-[#475569]">
+                        {log.component_type || 'Whole Blood'}
+                      </span>
+                      <StatusBadge
+                        status="discarded"
+                        label={`${parseFloat(log.units_wasted || 0).toFixed(0)} unit(s) wasted`}
+                      />
+                    </div>
+                    <span className="font-mono text-[11px] text-[#6B6E75] tabular-nums">
+                      {formatClinicalDateTime(log.created_at)}
                     </span>
                   </div>
-                  <p className="text-xs text-[#475569] mt-1">
-                    Reason: <strong className="text-[#0F172A]">{log.reason}</strong>
+                  <p className="text-xs text-[#475569] mt-2">
+                    Reason: <strong className="text-[#1C1D20]">{log.reason}</strong>
                   </p>
-                  <p className="text-[11px] text-[#64748B] mt-1">
+                  <p className="font-mono text-[11px] text-[#6B6E75] mt-1">
                     Logged by {log.discarded_by_name || 'Staff'}
                   </p>
                 </div>

@@ -1,14 +1,14 @@
 const { pool } = require('../../config/db');
 const AppError = require('../../errors/AppError');
 const { parsePositiveInt } = require('../../utils/validators');
-const { fetchDonorVisits } = require('./donor.controller');
+const { autoUnlockExpiredDeferral } = require('../../utils/eligibility');
 
 const MILESTONES = [
-  { threshold: 5, label: 'First Five', description: '15 lives potentially saved', icon: '⭐' },
-  { threshold: 10, label: 'Dedicated Donor', description: '30 lives potentially saved', icon: '🌟' },
-  { threshold: 25, label: 'Silver Donor', description: '75 lives potentially saved', icon: '🥈' },
-  { threshold: 50, label: 'Gold Donor', description: '150 lives potentially saved', icon: '🥇' },
-  { threshold: 100, label: 'Platinum Donor', description: '300 lives potentially saved', icon: '💎' },
+  { threshold: 1, label: 'First Drop', description: 'First life-saving blood donation', icon: '🩸' },
+  { threshold: 3, label: 'Steady Lifesaver', description: 'Up to 9 lives impacted', icon: '💧' },
+  { threshold: 5, label: 'Bronze Guardian', description: 'Up to 15 lives impacted', icon: '🥉' },
+  { threshold: 10, label: 'Silver Guardian', description: 'Up to 30 lives impacted', icon: '🥈' },
+  { threshold: 25, label: 'Gold Fellow', description: 'Up to 75 lives impacted', icon: '🥇' },
 ];
 
 async function getHealthPassport(req, res, next) {
@@ -20,7 +20,8 @@ async function getHealthPassport(req, res, next) {
 
     const donorResult = await pool.query(
       `SELECT d.id, d.user_id, d.blood_type, d.gender, d.status, d.total_donations,
-              d.last_donation_date, d.next_eligible_date, d.staff_rating,
+              d.last_donation_date, d.next_eligible_date, d.deferral_until,
+              d.screening_passed, d.last_screened_at,
               u.full_name, u.email, u.abha_id
        FROM donors d
        JOIN users u ON d.user_id = u.id
@@ -32,26 +33,25 @@ async function getHealthPassport(req, res, next) {
       throw AppError.notFound('Donor not found.');
     }
 
-    const donor = donorResult.rows[0];
+    let donor = donorResult.rows[0];
     if (req.user.role === 'donor' && donor.user_id !== req.user.id) {
       throw AppError.forbidden('Forbidden.');
     }
 
-    const isStaff = req.user.role === 'blood_bank_staff';
-    const donationColumns = isStaff
-      ? 'id, blood_type, units, donation_type, donation_date, hemoglobin_reading, staff_notes'
-      : 'id, blood_type, units, donation_type, donation_date, hemoglobin_reading';
+    donor = await autoUnlockExpiredDeferral(donor, pool);
 
     const donationsResult = await pool.query(
-      `SELECT ${donationColumns}
-       FROM donations
-       WHERE donor_id = $1
-       ORDER BY donation_date DESC`,
+      `SELECT d.id, d.blood_type, d.component_type, d.units, d.donation_type,
+              d.donation_date, d.hemoglobin_reading, d.tti_status,
+              bb.name AS blood_bank_name
+       FROM donations d
+       LEFT JOIN blood_banks bb ON d.blood_bank_id = bb.id
+       WHERE d.donor_id = $1
+       ORDER BY d.donation_date DESC`,
       [donorId]
     );
 
     const sanitizedDonations = donationsResult.rows.map((row) => {
-      if (isStaff) return row;
       const copy = { ...row };
       delete copy.staff_notes;
       return copy;
@@ -74,8 +74,6 @@ async function getHealthPassport(req, res, next) {
     const isMale = donor.gender && donor.gender.toLowerCase() === 'male';
     const minHemoglobin = isMale ? 13.0 : 12.5;
 
-    const visits = await fetchDonorVisits(donorId);
-
     return res.json({
       donor: {
         id: donor.id,
@@ -85,10 +83,12 @@ async function getHealthPassport(req, res, next) {
         abha_id: donor.abha_id || null,
         gender: donor.gender || 'Unknown',
         total_donations: totalDonations,
-        last_donation_date: donor.last_donation_date,
-        next_eligible_date: donor.next_eligible_date,
-        staff_rating: donor.staff_rating ?? null,
+        last_donation_date: donor.last_donation_date || null,
+        next_eligible_date: donor.next_eligible_date || null,
         min_hemoglobin: minHemoglobin,
+        deferral_until: donor.deferral_until || null,
+        screening_passed: Boolean(donor.screening_passed),
+        last_screened_at: donor.last_screened_at || null,
       },
       donations: sanitizedDonations,
       milestones: {
@@ -97,11 +97,10 @@ async function getHealthPassport(req, res, next) {
         progress: nextMilestone ? Math.round((totalDonations / nextMilestone.threshold) * 100) : 100,
       },
       hemoglobinReadings,
-      doctor_visits: visits,
     });
   } catch (err) {
     return next(err);
   }
 }
 
-module.exports = { getHealthPassport };
+module.exports = { getHealthPassport, MILESTONES };

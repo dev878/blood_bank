@@ -1,65 +1,52 @@
-const { pool, withTransaction } = require('../../config/db');
+const { pool } = require('../../config/db');
 const AppError = require('../../errors/AppError');
-const { checkEligibility } = require('../../utils/eligibility');
+const { checkEligibility, autoUnlockExpiredDeferral } = require('../../utils/eligibility');
 const {
   parsePositiveInt,
   clampLimit,
-  parseValidDate,
+  parseCalendarDate,
+  toDateString,
   VALID_BLOOD_TYPES,
   VALID_DONOR_STATUSES,
 } = require('../../utils/validators');
 const { createNotification } = require('../../services/notification.service');
 
+const MIN_DONOR_AGE = 18;
+const MAX_DONOR_AGE = 65;
+const SCREENING_DEFERRAL_DAYS = 14;
+
 /**
- * Strip internal staff_notes unless the caller is blood_bank_staff.
+ * Strip dormant staff_rating unconditionally and strip internal staff_notes
+ * unless the caller is blood_bank_staff from the owning blood bank.
  */
-function sanitizeDonorForRole(donor, role) {
+function sanitizeDonorForRole(donor, role, callerBloodBankId = null) {
   if (!donor) return donor;
-  if (role === 'blood_bank_staff') return donor;
   const sanitized = { ...donor };
-  delete sanitized.staff_notes;
+  delete sanitized.staff_rating;
+
+  const isStaff = role === 'blood_bank_staff';
+  const foreignBankNote =
+    Boolean(sanitized.staff_notes_bank_id) &&
+    (!callerBloodBankId || sanitized.staff_notes_bank_id !== callerBloodBankId);
+
+  if (!isStaff || foreignBankNote) {
+    delete sanitized.staff_notes;
+  }
   return sanitized;
 }
 
-/**
- * Fetch doctor visits with hospital_name and nested prescriptions for a donor.
- */
-async function fetchDonorVisits(donorId, db = pool) {
-  const visitsResult = await db.query(
-    `SELECT v.id, v.donor_id, v.hospital_id, v.visit_date, v.doctor_name, v.diagnosis_notes,
-            v.recorded_by, v.created_at, h.hospital_name
-     FROM doctor_visits v
-     LEFT JOIN hospitals h ON v.hospital_id = h.id
-     WHERE v.donor_id = $1
-     ORDER BY v.visit_date DESC, v.created_at DESC`,
-    [donorId]
-  );
+async function getOptionalBloodBankId(userId, db = pool) {
+  const res = await db.query('SELECT id FROM blood_banks WHERE user_id = $1', [userId]);
+  return res.rows[0]?.id ?? null;
+}
 
-  const visits = visitsResult.rows;
-  if (visits.length === 0) return visits;
-
-  const visitIds = visits.map((v) => v.id);
-  const scriptsResult = await db.query(
-    `SELECT id, visit_id, medicine_name, dosage, duration, instructions, created_at
-     FROM prescriptions
-     WHERE visit_id = ANY($1)
-     ORDER BY created_at DESC`,
-    [visitIds]
-  );
-
-  const scriptsByVisit = new Map();
-  for (const rx of scriptsResult.rows) {
-    if (!scriptsByVisit.has(rx.visit_id)) {
-      scriptsByVisit.set(rx.visit_id, []);
-    }
-    scriptsByVisit.get(rx.visit_id).push(rx);
+function calculateAgeUtc(dobUtc, todayUtc = new Date()) {
+  let age = todayUtc.getUTCFullYear() - dobUtc.getUTCFullYear();
+  const monthDiff = todayUtc.getUTCMonth() - dobUtc.getUTCMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && todayUtc.getUTCDate() < dobUtc.getUTCDate())) {
+    age -= 1;
   }
-
-  for (const visit of visits) {
-    visit.prescriptions = scriptsByVisit.get(visit.id) || [];
-  }
-
-  return visits;
+  return age;
 }
 
 async function createDonor(req, res, next) {
@@ -75,9 +62,17 @@ async function createDonor(req, res, next) {
       throw AppError.badRequest('Invalid blood type.', { valid: VALID_BLOOD_TYPES });
     }
 
-    const dob = parseValidDate(date_of_birth);
-    if (!dob || dob.getTime() > Date.now()) {
-      throw AppError.badRequest('date_of_birth must be a valid date in the past.');
+    const dob = parseCalendarDate(date_of_birth);
+    const now = new Date();
+    if (!dob || dob.getTime() > now.getTime()) {
+      throw AppError.badRequest('date_of_birth must be a valid calendar date in the past (YYYY-MM-DD).');
+    }
+
+    const age = calculateAgeUtc(dob, now);
+    if (age < MIN_DONOR_AGE || age > MAX_DONOR_AGE) {
+      throw AppError.badRequest(
+        `Donor age must be between ${MIN_DONOR_AGE} and ${MAX_DONOR_AGE} years.`
+      );
     }
 
     const existing = await pool.query('SELECT id FROM donors WHERE user_id = $1', [userId]);
@@ -92,7 +87,7 @@ async function createDonor(req, res, next) {
       [
         userId,
         blood_type,
-        date_of_birth,
+        toDateString(dob),
         typeof address === 'string' && address.trim() ? address.trim() : null,
         gender.trim(),
       ]
@@ -118,7 +113,97 @@ async function getMyDonorProfile(req, res, next) {
       throw AppError.notFound('Donor profile not found. Complete registration step 2.');
     }
 
-    return res.json({ donor: sanitizeDonorForRole(result.rows[0], req.user.role) });
+    const donor = await autoUnlockExpiredDeferral(result.rows[0], pool);
+    return res.json({ donor: sanitizeDonorForRole(donor, req.user.role) });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function submitScreening(req, res, next) {
+  try {
+    const rawAnswers = req.body?.answers;
+    if (!rawAnswers || typeof rawAnswers !== 'object' || Array.isArray(rawAnswers)) {
+      throw AppError.badRequest('answers object is required.');
+    }
+
+    const requiredKeys = [
+      'weightOk',
+      'recentFeverOrInfection',
+      'recentSurgeryOrTattoo',
+      'onAntibioticsOrMeds',
+      'feelWellToday',
+    ];
+    for (const key of requiredKeys) {
+      if (typeof rawAnswers[key] !== 'boolean') {
+        throw AppError.badRequest(`answers.${key} must be a boolean.`);
+      }
+    }
+
+    const normalizedAnswers = {
+      weightOk: rawAnswers.weightOk,
+      recentFeverOrInfection: rawAnswers.recentFeverOrInfection,
+      recentSurgeryOrTattoo: rawAnswers.recentSurgeryOrTattoo,
+      onAntibioticsOrMeds: rawAnswers.onAntibioticsOrMeds,
+      feelWellToday: rawAnswers.feelWellToday,
+    };
+
+    const hasContraindication =
+      normalizedAnswers.recentFeverOrInfection ||
+      normalizedAnswers.recentSurgeryOrTattoo ||
+      normalizedAnswers.onAntibioticsOrMeds;
+
+    const screeningPassed =
+      normalizedAnswers.weightOk &&
+      normalizedAnswers.feelWellToday &&
+      !hasContraindication;
+
+    const donorRes = await pool.query('SELECT * FROM donors WHERE user_id = $1', [req.user.id]);
+    if (donorRes.rows.length === 0) {
+      throw AppError.notFound('Donor profile not found.');
+    }
+
+    let donor = await autoUnlockExpiredDeferral(donorRes.rows[0], pool);
+
+    let updateRes;
+    if (hasContraindication) {
+      const deferUntil = new Date();
+      deferUntil.setUTCDate(deferUntil.getUTCDate() + SCREENING_DEFERRAL_DAYS);
+      const deferUntilStr = toDateString(deferUntil);
+      const deferReason = `Pre-donation health screening contraindication (${SCREENING_DEFERRAL_DAYS}-day temporary deferral).`;
+
+      updateRes = await pool.query(
+        `UPDATE donors
+         SET screening_answers = $2::jsonb,
+             screening_passed = FALSE,
+             last_screened_at = NOW(),
+             status = 'deferred',
+             deferral_until = $3,
+             deferral_reason = $4,
+             updated_at = NOW()
+         WHERE id = $1
+         RETURNING *`,
+        [donor.id, JSON.stringify(normalizedAnswers), deferUntilStr, deferReason]
+      );
+    } else {
+      updateRes = await pool.query(
+        `UPDATE donors
+         SET screening_answers = $2::jsonb,
+             screening_passed = $3,
+             last_screened_at = NOW(),
+             updated_at = NOW()
+         WHERE id = $1
+         RETURNING *`,
+        [donor.id, JSON.stringify(normalizedAnswers), screeningPassed]
+      );
+    }
+
+    const updatedDonor = updateRes.rows[0] || donor;
+    return res.json({
+      donor: sanitizeDonorForRole(updatedDonor, req.user.role),
+      screening_passed: screeningPassed,
+      deferred: hasContraindication,
+    });
   } catch (err) {
     return next(err);
   }
@@ -133,7 +218,8 @@ async function lookupDonor(req, res, next) {
 
     const result = await pool.query(
       `SELECT d.id, u.full_name, d.blood_type, d.status,
-              d.last_donation_date, d.next_eligible_date, u.abha_id
+              d.last_donation_date, d.next_eligible_date, d.deferral_until,
+              d.screening_passed, u.abha_id
        FROM donors d
        JOIN users u ON d.user_id = u.id
        WHERE LOWER(u.email) = LOWER($1) OR u.abha_id = $1
@@ -162,6 +248,8 @@ async function listDonors(req, res, next) {
       throw AppError.badRequest('Invalid status filter.');
     }
 
+    const callerBloodBankId = await getOptionalBloodBankId(req.user.id);
+
     let query = `
       SELECT d.*, u.email, u.full_name, u.phone, u.abha_id
       FROM donors d
@@ -189,7 +277,10 @@ async function listDonors(req, res, next) {
     query += ` ORDER BY d.created_at DESC LIMIT $${params.length}`;
 
     const result = await pool.query(query, params);
-    return res.json({ donors: result.rows, count: result.rows.length });
+    const donors = result.rows.map((row) =>
+      sanitizeDonorForRole(row, req.user.role, callerBloodBankId)
+    );
+    return res.json({ donors, count: donors.length });
   } catch (err) {
     return next(err);
   }
@@ -214,12 +305,16 @@ async function getDonor(req, res, next) {
       throw AppError.notFound('Donor not found.');
     }
 
-    const donor = result.rows[0];
+    let donor = result.rows[0];
     if (req.user.role === 'donor' && donor.user_id !== req.user.id) {
       throw AppError.forbidden('Forbidden. Cannot view other donors.');
     }
 
-    return res.json({ donor: sanitizeDonorForRole(donor, req.user.role) });
+    donor = await autoUnlockExpiredDeferral(donor, pool);
+    const callerBloodBankId =
+      req.user.role === 'blood_bank_staff' ? await getOptionalBloodBankId(req.user.id) : null;
+
+    return res.json({ donor: sanitizeDonorForRole(donor, req.user.role, callerBloodBankId) });
   } catch (err) {
     return next(err);
   }
@@ -233,7 +328,9 @@ async function getEligibility(req, res, next) {
     }
 
     const result = await pool.query(
-      'SELECT id, user_id, blood_type, status, last_donation_date, next_eligible_date, deferral_reason FROM donors WHERE id = $1',
+      `SELECT id, user_id, blood_type, status, last_donation_date, next_eligible_date,
+              deferral_reason, deferral_until, screening_passed, last_screened_at
+       FROM donors WHERE id = $1`,
       [donorId]
     );
 
@@ -241,17 +338,20 @@ async function getEligibility(req, res, next) {
       throw AppError.notFound('Donor not found.');
     }
 
-    const donor = result.rows[0];
+    let donor = result.rows[0];
     if (req.user.role === 'donor' && donor.user_id !== req.user.id) {
       throw AppError.forbidden('Forbidden.');
     }
+
+    donor = await autoUnlockExpiredDeferral(donor, pool);
 
     if (donor.status === 'deferred') {
       return res.json({
         eligible: false,
         reason: 'deferred',
         deferral_reason: donor.deferral_reason,
-        nextEligibleDate: null,
+        deferral_until: donor.deferral_until || null,
+        nextEligibleDate: donor.deferral_until || null,
       });
     }
 
@@ -269,6 +369,7 @@ async function getEligibility(req, res, next) {
       nextEligibleDate: eligibility.nextEligibleDate,
       daysRemaining: eligibility.daysRemaining,
       lastDonationDate: donor.last_donation_date,
+      screening_passed: Boolean(donor.screening_passed),
     });
   } catch (err) {
     return next(err);
@@ -284,7 +385,7 @@ async function approveDonor(req, res, next) {
 
     const result = await pool.query(
       `UPDATE donors
-       SET status = 'eligible', deferral_reason = NULL, updated_at = NOW()
+       SET status = 'eligible', deferral_reason = NULL, deferral_until = NULL, updated_at = NOW()
        WHERE id = $1
        RETURNING *`,
       [donorId]
@@ -294,7 +395,9 @@ async function approveDonor(req, res, next) {
       throw AppError.notFound('Donor not found.');
     }
 
-    const donor = result.rows[0];
+    const callerBloodBankId = await getOptionalBloodBankId(req.user.id);
+    const donor = sanitizeDonorForRole(result.rows[0], req.user.role, callerBloodBankId);
+
     await createNotification({
       user_id: donor.user_id,
       type: 'donor_approved',
@@ -316,30 +419,52 @@ async function deferDonor(req, res, next) {
       throw AppError.badRequest('Invalid donor ID.');
     }
 
-    const deferralReason = typeof req.body?.deferral_reason === 'string' ? req.body.deferral_reason.trim() : '';
+    const rawReason =
+      typeof req.body?.reason === 'string'
+        ? req.body.reason
+        : typeof req.body?.deferral_reason === 'string'
+        ? req.body.deferral_reason
+        : '';
+    const deferralReason = rawReason.trim();
     if (!deferralReason) {
-      throw AppError.badRequest('deferral_reason is required when deferring a donor.');
+      throw AppError.badRequest('reason (or deferral_reason) is required when deferring a donor.');
+    }
+
+    let deferralUntil = null;
+    const rawDays = req.body?.deferral_days;
+    if (rawDays !== undefined && rawDays !== null && rawDays !== '') {
+      const days = parsePositiveInt(rawDays);
+      if (!days || days > 3650) {
+        throw AppError.badRequest('deferral_days must be an integer between 1 and 3650.');
+      }
+      const until = new Date();
+      until.setUTCDate(until.getUTCDate() + days);
+      deferralUntil = toDateString(until);
     }
 
     const result = await pool.query(
       `UPDATE donors
-       SET status = 'deferred', deferral_reason = $2, updated_at = NOW()
+       SET status = 'deferred', deferral_reason = $2, deferral_until = $3, updated_at = NOW()
        WHERE id = $1
        RETURNING *`,
-      [donorId, deferralReason]
+      [donorId, deferralReason, deferralUntil]
     );
 
     if (result.rows.length === 0) {
       throw AppError.notFound('Donor not found.');
     }
 
-    const donor = result.rows[0];
+    const callerBloodBankId = await getOptionalBloodBankId(req.user.id);
+    const donor = sanitizeDonorForRole(result.rows[0], req.user.role, callerBloodBankId);
+
     await createNotification({
       user_id: donor.user_id,
       type: 'donor_deferred',
       title: 'Your donation eligibility has been deferred',
-      message: `Your donor profile has been deferred by blood bank staff. Reason: ${deferralReason}`,
-      meta: { donor_id: donorId, deferral_reason: deferralReason },
+      message: deferralUntil
+        ? `Your donor profile is temporarily deferred until ${deferralUntil}. Reason: ${deferralReason}`
+        : `Your donor profile has been deferred by blood bank staff. Reason: ${deferralReason}`,
+      meta: { donor_id: donorId, deferral_reason: deferralReason, deferral_until: deferralUntil },
     });
 
     return res.json({ donor, message: 'Donor deferred.' });
@@ -356,150 +481,43 @@ async function updateStaffNotes(req, res, next) {
     }
 
     const { staff_notes } = req.body || {};
-    const notesValue = typeof staff_notes === 'string' ? staff_notes.trim() : null;
-
-    const result = await pool.query(
-      'UPDATE donors SET staff_notes = $2, updated_at = NOW() WHERE id = $1 RETURNING *',
-      [donorId, notesValue]
-    );
-
-    if (result.rows.length === 0) {
-      throw AppError.notFound('Donor not found.');
+    if (typeof staff_notes !== 'string') {
+      throw AppError.badRequest('staff_notes must be a string.');
     }
 
-    return res.json({ donor: result.rows[0] });
-  } catch (err) {
-    return next(err);
-  }
-}
+    const callerBloodBankId = await getOptionalBloodBankId(req.user.id);
+    const trimmedNotes = staff_notes.trim();
 
-async function rateDonor(req, res, next) {
-  try {
-    const donorId = parsePositiveInt(req.params.id);
-    if (!donorId) {
-      throw AppError.badRequest('Invalid donor ID.');
-    }
-
-    const rating = parsePositiveInt(req.body?.rating);
-    if (!rating || rating < 1 || rating > 5) {
-      throw AppError.badRequest('Rating must be an integer between 1 and 5.');
-    }
-
-    const result = await pool.query(
-      'UPDATE donors SET staff_rating = $1, updated_at = NOW() WHERE id = $2 RETURNING *',
-      [rating, donorId]
-    );
-
-    if (result.rows.length === 0) {
-      throw AppError.notFound('Donor not found.');
-    }
-
-    return res.json({ donor: result.rows[0] });
-  } catch (err) {
-    return next(err);
-  }
-}
-
-async function getDoctorVisits(req, res, next) {
-  try {
-    const donorId = parsePositiveInt(req.params.id);
-    if (!donorId) {
-      throw AppError.badRequest('Invalid donor ID.');
-    }
-
-    const donorRes = await pool.query('SELECT id, user_id FROM donors WHERE id = $1', [donorId]);
-    if (donorRes.rows.length === 0) {
-      throw AppError.notFound('Donor not found.');
-    }
-
-    const donor = donorRes.rows[0];
-    if (req.user.role === 'donor' && donor.user_id !== req.user.id) {
-      throw AppError.forbidden('Forbidden. Cannot view other donors\' visits.');
-    }
-
-    const visits = await fetchDonorVisits(donorId);
-    return res.json({ visits });
-  } catch (err) {
-    return next(err);
-  }
-}
-
-async function addDoctorVisit(req, res, next) {
-  try {
-    const donorId = parsePositiveInt(req.params.id);
-    if (!donorId) {
-      throw AppError.badRequest('Invalid donor ID.');
-    }
-
-    const { doctor_name, diagnosis_notes, prescriptions } = req.body || {};
-    const trimmedDoctorName = typeof doctor_name === 'string' ? doctor_name.trim() : '';
-    if (!trimmedDoctorName) {
-      throw AppError.badRequest('doctor_name is required.');
-    }
-
-    const hospRes = await pool.query(
-      'SELECT id, hospital_name FROM hospitals WHERE user_id = $1',
-      [req.user.id]
-    );
-    if (hospRes.rows.length === 0) {
-      throw AppError.forbidden('Hospital profile not found. Register your hospital first.');
-    }
-    const hospital = hospRes.rows[0];
-
-    const donorRes = await pool.query('SELECT id, user_id FROM donors WHERE id = $1', [donorId]);
-    if (donorRes.rows.length === 0) {
-      throw AppError.notFound('Donor not found.');
-    }
-    const donor = donorRes.rows[0];
-
-    const { visit, insertedPrescriptions } = await withTransaction(async (client) => {
-      const visitResult = await client.query(
-        `INSERT INTO doctor_visits (donor_id, hospital_id, doctor_name, diagnosis_notes, recorded_by)
-         VALUES ($1, $2, $3, $4, $5)
+    let result;
+    if (trimmedNotes === '') {
+      // Preserve existing notes when empty string is submitted
+      result = await pool.query(
+        `UPDATE donors
+         SET staff_notes_bank_id = COALESCE(staff_notes_bank_id, $2),
+             updated_at = NOW()
+         WHERE id = $1
          RETURNING *`,
-        [
-          donorId,
-          hospital.id,
-          trimmedDoctorName,
-          typeof diagnosis_notes === 'string' && diagnosis_notes.trim() ? diagnosis_notes.trim() : null,
-          req.user.id,
-        ]
+        [donorId, callerBloodBankId]
       );
-      const createdVisit = visitResult.rows[0];
+    } else {
+      result = await pool.query(
+        `UPDATE donors
+         SET staff_notes = $2,
+             staff_notes_bank_id = $3,
+             updated_at = NOW()
+         WHERE id = $1
+         RETURNING *`,
+        [donorId, trimmedNotes, callerBloodBankId]
+      );
+    }
 
-      const rxList = [];
-      if (Array.isArray(prescriptions)) {
-        for (const rx of prescriptions) {
-          const medName = typeof rx?.medicine_name === 'string' ? rx.medicine_name.trim() : '';
-          if (!medName) continue;
-          const rxRes = await client.query(
-            `INSERT INTO prescriptions (visit_id, medicine_name, dosage, duration, instructions)
-             VALUES ($1, $2, $3, $4, $5)
-             RETURNING *`,
-            [
-              createdVisit.id,
-              medName,
-              typeof rx.dosage === 'string' && rx.dosage.trim() ? rx.dosage.trim() : null,
-              typeof rx.duration === 'string' && rx.duration.trim() ? rx.duration.trim() : null,
-              typeof rx.instructions === 'string' && rx.instructions.trim() ? rx.instructions.trim() : null,
-            ]
-          );
-          rxList.push(rxRes.rows[0]);
-        }
-      }
+    if (result.rows.length === 0) {
+      throw AppError.notFound('Donor not found.');
+    }
 
-      return { visit: createdVisit, insertedPrescriptions: rxList };
+    return res.json({
+      donor: sanitizeDonorForRole(result.rows[0], req.user.role, callerBloodBankId),
     });
-
-    await createNotification({
-      user_id: donor.user_id,
-      type: 'doctor_visit_logged',
-      title: 'New Medical Visit Recorded',
-      message: `Dr. ${trimmedDoctorName} at ${hospital.hospital_name} logged a consultation on your Health Passport.`,
-      meta: { donor_id: donorId, visit_id: visit.id, hospital_id: hospital.id },
-    });
-
-    return res.status(201).json({ visit, prescriptions: insertedPrescriptions });
   } catch (err) {
     return next(err);
   }
@@ -508,6 +526,7 @@ async function addDoctorVisit(req, res, next) {
 module.exports = {
   createDonor,
   getMyDonorProfile,
+  submitScreening,
   lookupDonor,
   listDonors,
   getDonor,
@@ -515,9 +534,5 @@ module.exports = {
   approveDonor,
   deferDonor,
   updateStaffNotes,
-  rateDonor,
-  getDoctorVisits,
-  addDoctorVisit,
   sanitizeDonorForRole,
-  fetchDonorVisits,
 };

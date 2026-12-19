@@ -1,9 +1,22 @@
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { pool, withTransaction } = require('../../config/db');
-const { resolveJwtSecret, getJwtExpiresIn } = require('../../config/env');
+const env = require('../../config/env');
+const { resolveJwtSecret, getJwtExpiresIn } = env;
 const AppError = require('../../errors/AppError');
 const { isValidEmail, isValidAbhaId, VALID_ROLES } = require('../../utils/validators');
+
+const ROLE_TAB_LABELS = {
+  donor: 'Donor',
+  blood_bank_staff: 'Blood Bank Staff',
+  hospital_admin: 'Hospital Admin',
+};
+
+function generateDemoAbhaId() {
+  const digits = Array.from(crypto.randomBytes(12), (b) => b % 10).join('');
+  return `99-${digits.slice(0, 4)}-${digits.slice(4, 8)}-${digits.slice(8, 12)}`;
+}
 
 function signUserToken(user) {
   return jwt.sign(
@@ -105,11 +118,15 @@ async function register(req, res, next) {
         const bankResult = await client.query(
           `INSERT INTO blood_banks (user_id, name, address, phone, license_number)
            VALUES ($1, $2, $3, $4, $5)
-           RETURNING id, name`,
+           RETURNING id, name, address, phone, license_number`,
           [createdUser.id, bankName, bankAddress, trimmedPhone, bankLicense]
         );
-        createdUser.blood_bank_id = bankResult.rows[0]?.id || null;
-        createdUser.blood_bank_name = bankResult.rows[0]?.name || bankName;
+        const bankRow = bankResult.rows[0];
+        createdUser.blood_bank_id = bankRow?.id || null;
+        createdUser.blood_bank_name = bankRow?.name || bankName;
+        createdUser.blood_bank_address = bankRow?.address || bankAddress;
+        createdUser.blood_bank_phone = bankRow?.phone || trimmedPhone;
+        createdUser.license_number = bankRow?.license_number || bankLicense;
       }
 
       return createdUser;
@@ -124,7 +141,7 @@ async function register(req, res, next) {
 
 async function login(req, res, next) {
   try {
-    const { email, identifier, password } = req.body || {};
+    const { email, identifier, password, expected_role } = req.body || {};
     const rawIdentifier =
       typeof identifier === 'string' && identifier.trim()
         ? identifier.trim()
@@ -136,9 +153,19 @@ async function login(req, res, next) {
       throw AppError.badRequest('Email/ABHA ID and password are required.');
     }
 
+    if (
+      expected_role !== undefined &&
+      expected_role !== null &&
+      String(expected_role).trim() !== '' &&
+      !VALID_ROLES.includes(expected_role)
+    ) {
+      throw AppError.badRequest('Invalid expected_role.');
+    }
+
     const result = await pool.query(
       `SELECT u.id, u.email, u.password_hash, u.role, u.full_name, u.phone, u.abha_id,
               bb.id AS blood_bank_id, bb.name AS blood_bank_name,
+              bb.address AS blood_bank_address, bb.phone AS blood_bank_phone, bb.license_number,
               h.id AS hospital_id, h.hospital_name AS hospital_name,
               d.id AS donor_id
        FROM users u
@@ -159,10 +186,281 @@ async function login(req, res, next) {
       throw AppError.unauthorized('Invalid credentials.');
     }
 
+    if (expected_role && expected_role !== user.role) {
+      const label = ROLE_TAB_LABELS[user.role] || user.role;
+      return res.status(403).json({
+        error: `Account is registered as '${user.role}'. Switch to the ${label} tab to sign in.`,
+        actual_role: user.role,
+      });
+    }
+
     delete user.password_hash;
     const token = signUserToken(user);
 
     return res.status(200).json({ user, token });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function demoLogin(req, res, next) {
+  try {
+    if (!env.enableDemoSandbox) {
+      throw AppError.forbidden('Demo sandbox is currently disabled.');
+    }
+
+    const { role } = req.body || {};
+    if (!role || !VALID_ROLES.includes(role)) {
+      throw AppError.badRequest('Valid role is required (donor, hospital_admin, blood_bank_staff).');
+    }
+
+    const hex = crypto.randomBytes(8).toString('hex'); // 16 hex chars
+    const passwordHash = await bcrypt.hash(crypto.randomBytes(16).toString('hex'), 6);
+
+    const demoNames = {
+      donor: 'Aarav Sharma (Demo Donor)',
+      blood_bank_staff: 'Dr. Kavita Rao (Demo Staff)',
+      hospital_admin: 'Dr. Vikram Nair (Demo Admin)',
+    };
+
+    const user = await withTransaction(async (client) => {
+      const primaryEmail = `demo-${role}-${hex}@bloodbridge.demo`;
+      const primaryAbha = role === 'donor' ? generateDemoAbhaId() : null;
+
+      const userRes = await client.query(
+        `INSERT INTO users (email, password_hash, role, full_name, phone, abha_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, email, role, full_name, phone, abha_id, created_at`,
+        [primaryEmail, passwordHash, role, demoNames[role], '+91-9800000001', primaryAbha]
+      );
+      const createdUser = userRes.rows[0];
+      createdUser.blood_bank_id = null;
+      createdUser.blood_bank_name = null;
+      createdUser.hospital_id = null;
+      createdUser.hospital_name = null;
+      createdUser.donor_id = null;
+
+      if (role === 'blood_bank_staff') {
+        const bankRes = await client.query(
+          `INSERT INTO blood_banks (user_id, name, address, phone, license_number, is_active)
+           VALUES ($1, $2, $3, $4, $5, true)
+           RETURNING id, name, address, phone, license_number`,
+          [
+            createdUser.id,
+            'Metro Clinical Blood Centre',
+            '420 Medical Plaza, Sector 18',
+            '+91-9876500100',
+            `BB-DEMO-${hex.slice(0, 6).toUpperCase()}`,
+          ]
+        );
+        const bankRow = bankRes.rows[0];
+        const bankId = bankRow.id;
+        createdUser.blood_bank_id = bankId;
+        createdUser.blood_bank_name = bankRow.name;
+        createdUser.blood_bank_address = bankRow.address;
+        createdUser.blood_bank_phone = bankRow.phone;
+        createdUser.license_number = bankRow.license_number;
+
+        const batchSpecs = [
+          { blood_type: 'O+', component_type: 'PRBC', units: 4, status: 'available', tti_status: 'cleared', colOffset: 12, expOffset: 30 },
+          { blood_type: 'A+', component_type: 'Whole Blood', units: 2, status: 'available', tti_status: 'cleared', colOffset: 31, expOffset: 4 },
+          { blood_type: 'B+', component_type: 'Platelets', units: 1, status: 'available', tti_status: 'cleared', colOffset: 2, expOffset: 3 },
+          { blood_type: 'O-', component_type: 'PRBC', units: 2, status: 'quarantine', tti_status: 'pending', colOffset: 0, expOffset: 42 },
+        ];
+        for (const batch of batchSpecs) {
+          await client.query(
+            `INSERT INTO inventory (
+               blood_bank_id, blood_type, component_type, units_total, units_available,
+               collection_date, expiry_date, status, tti_status
+             )
+             VALUES (
+               $1, $2, $3, $4, $4,
+               CURRENT_DATE - $5::int, CURRENT_DATE + $6::int, $7::inventory_status, $8
+             )`,
+            [
+              bankId,
+              batch.blood_type,
+              batch.component_type,
+              batch.units,
+              batch.colOffset,
+              batch.expOffset,
+              batch.status,
+              batch.tti_status,
+            ]
+          );
+        }
+
+        // Seed 1 sample approved donor
+        const seedDonorUser = await client.query(
+          `INSERT INTO users (email, password_hash, role, full_name, phone, abha_id)
+           VALUES ($1, $2, 'donor', 'Meera Joshi (Sample Donor)', '+91-9800000010', $3)
+           RETURNING id`,
+          [`demo-seed-donor-${hex}@bloodbridge.demo`, passwordHash, generateDemoAbhaId()]
+        );
+        await client.query(
+          `INSERT INTO donors (
+             user_id, blood_type, gender, date_of_birth, address, status,
+             screening_passed, last_screened_at
+           )
+           VALUES ($1, 'O+', 'Female', '1995-04-12', '22 Park Street', 'eligible', true, NOW())`,
+          [seedDonorUser.rows[0].id]
+        );
+
+        // Seed 1 sample partner hospital + pending blood request
+        const seedHospUser = await client.query(
+          `INSERT INTO users (email, password_hash, role, full_name, phone)
+           VALUES ($1, $2, 'hospital_admin', 'City Trauma Desk', '+91-9800000011')
+           RETURNING id`,
+          [`demo-seed-hosp-${hex}@bloodbridge.demo`, passwordHash]
+        );
+        const seedHosp = await client.query(
+          `INSERT INTO hospitals (user_id, hospital_name, registration_no, address, city, state, zip_code, is_verified)
+           VALUES ($1, 'City Trauma & Medical Center', $2, '10 Ring Road', 'Bengaluru', 'Karnataka', '560001', true)
+           RETURNING id`,
+          [seedHospUser.rows[0].id, `HOSP-SEED-${hex.slice(0, 6).toUpperCase()}`]
+        );
+        await client.query(
+          `INSERT INTO blood_requests (
+             hospital_id, blood_group, component_type, units_required, urgency,
+             patient_name, diagnosis, required_by, status
+           )
+           VALUES ($1, 'O+', 'PRBC', 2, 'urgent', 'Arjun Mehta', 'Post-op hemoglobin support', NOW() + INTERVAL '24 hours', 'pending')`,
+          [seedHosp.rows[0].id]
+        );
+
+        await client.query(
+          `INSERT INTO notifications (user_id, type, title, message)
+           VALUES
+             ($1, 'expiry_warning', 'Batch Expiring Within 4 Days', 'A+ Whole Blood (2 units) expires in 4 days.'),
+             ($1, 'urgent_blood_request', 'URGENT Blood Request from City Trauma & Medical Center', '2u O+ PRBC requested for Arjun Mehta.')`,
+          [createdUser.id]
+        );
+      } else if (role === 'hospital_admin') {
+        const hospRes = await client.query(
+          `INSERT INTO hospitals (user_id, hospital_name, registration_no, address, city, state, zip_code, is_verified)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, true)
+           RETURNING id, hospital_name`,
+          [
+            createdUser.id,
+            'St. Jude Medical Center',
+            `HOSP-DEMO-${hex.slice(0, 6).toUpperCase()}`,
+            '88 Residency Road',
+            'Bengaluru',
+            'Karnataka',
+            '560025',
+          ]
+        );
+        const hospId = hospRes.rows[0].id;
+        createdUser.hospital_id = hospId;
+        createdUser.hospital_name = hospRes.rows[0].hospital_name;
+
+        // Seed partner blood bank with live cleared stock
+        const seedBankUser = await client.query(
+          `INSERT INTO users (email, password_hash, role, full_name, phone)
+           VALUES ($1, $2, 'blood_bank_staff', 'Partner Bank Coordinator', '+91-9800000020')
+           RETURNING id`,
+          [`demo-seed-bank-${hex}@bloodbridge.demo`, passwordHash]
+        );
+        const seedBank = await client.query(
+          `INSERT INTO blood_banks (user_id, name, address, phone, license_number, is_active)
+           VALUES ($1, 'Regional Central Blood Bank', '15 MG Road', '+91-9800000021', $2, true)
+           RETURNING id`,
+          [seedBankUser.rows[0].id, `BB-PARTNER-${hex.slice(0, 6).toUpperCase()}`]
+        );
+        const partnerBankId = seedBank.rows[0].id;
+
+        const invA = await client.query(
+          `INSERT INTO inventory (
+             blood_bank_id, blood_type, component_type, units_total, units_available,
+             collection_date, expiry_date, status, tti_status
+           )
+           VALUES ($1, 'A+', 'Whole Blood', 4, 3, CURRENT_DATE - 10, CURRENT_DATE + 25, 'available', 'cleared')
+           RETURNING id`,
+          [partnerBankId]
+        );
+        await client.query(
+          `INSERT INTO inventory (
+             blood_bank_id, blood_type, component_type, units_total, units_available,
+             collection_date, expiry_date, status, tti_status
+           )
+           VALUES
+             ($1, 'O+', 'PRBC', 5, 5, CURRENT_DATE - 8, CURRENT_DATE + 34, 'available', 'cleared'),
+             ($1, 'B+', 'Platelets', 2, 2, CURRENT_DATE - 1, CURRENT_DATE + 4, 'available', 'cleared')`,
+          [partnerBankId]
+        );
+
+        await client.query(
+          `INSERT INTO blood_requests (
+             hospital_id, blood_group, component_type, units_required, units_fulfilled,
+             urgency, patient_name, diagnosis, required_by, status
+           )
+           VALUES ($1, 'O+', 'PRBC', 2, 0, 'urgent', 'Priya Nair', 'Elective Orthopedic Surgery', NOW() + INTERVAL '18 hours', 'pending')`,
+          [hospId]
+        );
+
+        const partialReq = await client.query(
+          `INSERT INTO blood_requests (
+             hospital_id, blood_group, component_type, units_required, units_fulfilled,
+             urgency, patient_name, diagnosis, required_by, status
+           )
+           VALUES ($1, 'A+', 'Whole Blood', 3, 1, 'critical', 'Rohan Kapoor', 'Emergency Trauma Support', NOW() + INTERVAL '12 hours', 'partially_fulfilled')
+           RETURNING id`,
+          [hospId]
+        );
+
+        await client.query(
+          `INSERT INTO dispatch_logs (request_id, blood_bank_id, inventory_id, units_dispatched, dispatched_by)
+           VALUES ($1, $2, $3, 1, $4)`,
+          [partialReq.rows[0].id, partnerBankId, invA.rows[0].id, seedBankUser.rows[0].id]
+        );
+      } else if (role === 'donor') {
+        const donorRes = await client.query(
+          `INSERT INTO donors (
+             user_id, blood_type, gender, date_of_birth, address, status,
+             total_donations, last_donation_date, next_eligible_date,
+             screening_passed, last_screened_at
+           )
+           VALUES (
+             $1, 'O+', 'Male', '1994-06-15', '14 Indiranagar, Bengaluru', 'eligible',
+             2, CURRENT_DATE - 70, CURRENT_DATE - 14, true, NOW()
+           )
+           RETURNING id`,
+          [createdUser.id]
+        );
+        const donorId = donorRes.rows[0].id;
+        createdUser.donor_id = donorId;
+
+        const seedBankUser = await client.query(
+          `INSERT INTO users (email, password_hash, role, full_name, phone)
+           VALUES ($1, $2, 'blood_bank_staff', 'Lifeline Medical Officer', '+91-9800000030')
+           RETURNING id`,
+          [`demo-seed-bank-${hex}@bloodbridge.demo`, passwordHash]
+        );
+        const seedBank = await client.query(
+          `INSERT INTO blood_banks (user_id, name, address, phone, license_number, is_active)
+           VALUES ($1, 'Lifeline Metro Blood Bank', '77 Richmond Circle', '+91-9800000031', $2, true)
+           RETURNING id`,
+          [seedBankUser.rows[0].id, `BB-LIFE-${hex.slice(0, 6).toUpperCase()}`]
+        );
+        const bankId = seedBank.rows[0].id;
+
+        await client.query(
+          `INSERT INTO donations (
+             donor_id, blood_bank_id, blood_type, component_type, units,
+             donation_type, donation_date, hemoglobin_reading, tti_status, recorded_by
+           )
+           VALUES
+             ($1, $2, 'O+', 'PRBC', 1, 'voluntary', CURRENT_DATE - 140, 14.1, 'cleared', $3),
+             ($1, $2, 'O+', 'Whole Blood', 1, 'voluntary', CURRENT_DATE - 70, 13.8, 'cleared', $3)`,
+          [donorId, bankId, seedBankUser.rows[0].id]
+        );
+      }
+
+      return createdUser;
+    });
+
+    const token = signUserToken(user);
+    return res.status(200).json({ user, token, demo: true });
   } catch (err) {
     return next(err);
   }
@@ -173,6 +471,7 @@ async function me(req, res, next) {
     const result = await pool.query(
       `SELECT u.id, u.email, u.role, u.full_name, u.phone, u.abha_id, u.created_at,
               bb.id AS blood_bank_id, bb.name AS blood_bank_name,
+              bb.address AS blood_bank_address, bb.phone AS blood_bank_phone, bb.license_number,
               h.id AS hospital_id, h.hospital_name AS hospital_name,
               d.id AS donor_id
        FROM users u
@@ -252,6 +551,7 @@ async function updateBank(req, res, next) {
 module.exports = {
   register,
   login,
+  demoLogin,
   me,
   updateBank,
 };

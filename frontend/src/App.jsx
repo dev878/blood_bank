@@ -8,6 +8,7 @@ import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Unauthorized from './pages/Unauthorized';
+import DonorHub from './pages/donor/DonorHub';
 import Profile from './pages/donor/Profile';
 import DonorHistory from './pages/donor/History';
 import PassportView from './pages/donor/PassportView';
@@ -18,7 +19,6 @@ import InventoryView from './pages/bloodbank/InventoryView';
 import WastageView from './pages/bloodbank/WastageView';
 import RequestsView from './pages/bloodbank/RequestsView';
 import HospitalDashboard from './pages/hospital/HospitalDashboard';
-import PatientPortal from './pages/hospital/PatientPortal';
 
 export default function App() {
   const { token, isAuthenticated, user } = useAuth();
@@ -72,6 +72,16 @@ export default function App() {
       />
 
       {/* Donor AppShell Routes */}
+      <Route
+        path="/donor/hub"
+        element={
+          <ProtectedRoute roles={['donor']}>
+            <AppShell>
+              <DonorHub defaultTab="profile" />
+            </AppShell>
+          </ProtectedRoute>
+        }
+      />
       <Route
         path="/donor/profile"
         element={
@@ -162,16 +172,6 @@ export default function App() {
           <ProtectedRoute roles={['hospital_admin']}>
             <AppShell>
               <HospitalDashboard />
-            </AppShell>
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/hospital/patients"
-        element={
-          <ProtectedRoute roles={['hospital_admin']}>
-            <AppShell>
-              <PatientPortal />
             </AppShell>
           </ProtectedRoute>
         }
