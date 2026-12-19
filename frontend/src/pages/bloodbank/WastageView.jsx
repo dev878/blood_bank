@@ -1,94 +1,236 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { AlertTriangle, CheckCircle2, FileWarning, Trash2 } from 'lucide-react';
 import * as inventoryAPI from '../../api/inventory';
+import Button from '../../components/ui/Button';
+import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
+import StatusBadge from '../../components/ui/StatusBadge';
+import EmptyState from '../../components/ui/EmptyState';
+import Modal from '../../components/ui/Modal';
+import { useToast } from '../../components/ui/ToastProvider';
+import { FieldLabel, textareaBaseClass } from '../../components/ui/FormControls';
 
-const WastageView = () => {
+export default function WastageView() {
+  const toast = useToast();
+
   const [expiring, setExpiring] = useState([]);
   const [wastage, setWastage] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    fetchData();
-  }, []);
+  const [discardTarget, setDiscardTarget] = useState(null);
+  const [discardReason, setDiscardReason] = useState('');
+  const [discardLoading, setDiscardLoading] = useState(false);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       const [expRes, wasRes] = await Promise.all([
         inventoryAPI.getExpiring(),
-        inventoryAPI.getWastage()
+        inventoryAPI.getWastage(),
       ]);
-      setExpiring(expRes.data.expiring || []);
-      setWastage(wasRes.data.wastage || []);
-    } catch (err) {
-      console.error(err);
+      setExpiring(expRes.expiring || []);
+      setWastage(wasRes.wastage || []);
+    } catch {
+      toast.error('Failed to load expiry & wastage records.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [toast]);
 
-  const handleDiscard = async (id) => {
-    const reason = prompt('Please enter the reason for discarding this unit (e.g. Expired, Damaged):');
-    if (!reason) return;
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  const handleConfirmDiscard = async (e) => {
+    e.preventDefault();
+    if (!discardTarget || !discardReason.trim()) return;
+    setDiscardLoading(true);
     try {
-      await inventoryAPI.discardItem(id, { reason });
-      fetchData(); // Refresh both lists
+      await inventoryAPI.discardItem(discardTarget.id, {
+        reason: discardReason.trim(),
+      });
+      toast.success(`Batch #${discardTarget.id} moved to wastage audit log.`);
+      setDiscardTarget(null);
+      setDiscardReason('');
+      fetchData();
     } catch (err) {
-      alert(err.response?.data?.error || 'Failed to discard unit');
+      toast.error(err.response?.data?.error || 'Failed to discard unit.');
+    } finally {
+      setDiscardLoading(false);
     }
   };
 
-  if (loading) return <div>Loading monitoring engine...</div>;
+  if (loading) {
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="h-72 rounded-xl bg-white border border-[#E2E8F0] animate-pulse" />
+        <div className="h-72 rounded-xl bg-white border border-[#E2E8F0] animate-pulse" />
+      </div>
+    );
+  }
 
   return (
-    <div className="dashboard-container max-w-7xl mx-auto p-4 mt-6 flex gap-6">
-      
-      <div className="dashboard-card flex-1">
-        <h2 className="text-xl font-bold mb-2 flex items-center justify-between" style={{ color: '#ef4444' }}>
-          <span>⚠️ Expiry Alerts</span>
-          <span style={{ background: '#ef4444', color: 'white', padding: '2px 8px', borderRadius: '12px', fontSize: '14px' }}>{expiring.length} Needs Attention</span>
-        </h2>
-        <p style={{ color: 'var(--text-secondary)', marginBottom: '1.5rem', fontSize: '14px' }}>Units expiring within 7 days.</p>
-        
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          {expiring.map(unit => (
-            <div key={unit.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', p: '1rem', background: 'var(--surface-color)', padding: '1rem', borderRadius: '8px', border: '1px solid var(--border-color)' }}>
-               <div>
-                  <div style={{ color: '#ef4444', fontWeight: 'bold', fontSize: '1.2rem' }}>{unit.blood_type}</div>
-                  <div style={{ fontSize: '14px', color: 'var(--text-secondary)' }}>Expires: {new Date(unit.expiry_date).toLocaleDateString()} ({unit.days_until_expiry} days left)</div>
-               </div>
-               <button onClick={() => handleDiscard(unit.id)} className="btn" style={{ background: 'transparent', border: '1px solid #ef4444', color: '#ef4444' }}>Discard / Mark Wasted</button>
-            </div>
-          ))}
-          {expiring.length === 0 && (
-             <div style={{ padding: '2rem', textAlign: 'center', color: '#10b981', background: 'rgba(16, 185, 129, 0.1)', borderRadius: '8px' }}>
-                ✓ No inventory expiring within 7 days.
-             </div>
-          )}
-        </div>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-[#0F172A] tracking-tight">
+          Expiry &amp; Wastage Monitoring
+        </h1>
+        <p className="text-sm text-[#64748B] mt-0.5">
+          Units nearing expiry within 7 days and immutable wastage audit log
+        </p>
       </div>
 
-      <div className="dashboard-card flex-1">
-        <h2 className="text-xl font-bold mb-2" style={{ color: 'var(--text-primary)' }}>Wastage Log</h2>
-        <p style={{ color: 'var(--text-secondary)', marginBottom: '1.5rem', fontSize: '14px' }}>Immutable audit trail of discarded units.</p>
-        
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-          {wastage.map(log => (
-            <div key={log.id} style={{ background: 'var(--surface-color)', padding: '1rem', borderRadius: '8px', borderLeft: '4px solid #f97316' }}>
-               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                 <span style={{ fontWeight: 'bold' }}>{log.blood_type} unit discarded</span>
-                 <span style={{ color: 'var(--text-muted)', fontSize: '12px' }}>{new Date(log.created_at).toLocaleString()}</span>
-               </div>
-               <div style={{ fontSize: '14px' }}>Reason: <span style={{ color: 'var(--text-primary)' }}>{log.reason}</span></div>
-               <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>Logged by: {log.discarded_by_name || 'Staff'}</div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+        {/* Expiry Alerts */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-[#D97706]" />
+              <CardTitle>Expiry Alerts (Next 7 Days)</CardTitle>
             </div>
-          ))}
-          {wastage.length === 0 && (
-             <div style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>No wastage recorded. Excellent!</div>
-          )}
-        </div>
+            <StatusBadge
+              status={expiring.length > 0 ? 'danger' : 'success'}
+              label={`${expiring.length} ${expiring.length === 1 ? 'Batch' : 'Batches'}`}
+            />
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {expiring.length === 0 ? (
+              <EmptyState
+                icon={CheckCircle2}
+                title="No expiring inventory"
+                description="All active blood units have more than 7 days of shelf life remaining."
+              />
+            ) : (
+              expiring.map((unit) => (
+                <div
+                  key={unit.id}
+                  className="p-4 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-base font-bold text-[#DC2626]">
+                        {unit.blood_type}
+                      </span>
+                      <span className="font-mono text-xs text-[#64748B]">
+                        #{unit.id}
+                      </span>
+                      <StatusBadge
+                        status={unit.days_until_expiry <= 0 ? 'expired' : 'warning'}
+                        label={
+                          unit.days_until_expiry <= 0
+                            ? 'Expired'
+                            : `${unit.days_until_expiry}d left`
+                        }
+                      />
+                    </div>
+                    <p className="text-xs text-[#64748B] mt-1 tabular-nums">
+                      Expires {new Date(unit.expiry_date).toLocaleDateString()} &middot;{' '}
+                      {parseFloat(unit.units_available || 0).toFixed(0)} unit(s)
+                    </p>
+                  </div>
+                  <Button
+                    variant="dangerOutline"
+                    size="sm"
+                    onClick={() => {
+                      setDiscardTarget(unit);
+                      setDiscardReason(
+                        unit.days_until_expiry <= 0 ? 'Expired' : ''
+                      );
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Discard Unit
+                  </Button>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Wastage Audit Log */}
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <FileWarning className="h-4 w-4 text-[#E11D48]" />
+              <CardTitle>Wastage Audit Trail</CardTitle>
+            </div>
+            <span className="text-xs text-[#64748B] tabular-nums">
+              {wastage.length} logged
+            </span>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {wastage.length === 0 ? (
+              <EmptyState
+                icon={CheckCircle2}
+                title="Zero wastage logged"
+                description="Discarded blood units and audit reasons will appear here."
+              />
+            ) : (
+              wastage.map((log) => (
+                <div
+                  key={log.id}
+                  className="p-4 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] border-l-4 border-l-[#E11D48]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[#0F172A]">
+                      <span className="text-[#DC2626]">{log.blood_type}</span>{' '}
+                      unit discarded
+                    </span>
+                    <span className="text-[11px] text-[#64748B] tabular-nums">
+                      {new Date(log.created_at).toLocaleString()}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#475569] mt-1">
+                    Reason: <strong className="text-[#0F172A]">{log.reason}</strong>
+                  </p>
+                  <p className="text-[11px] text-[#64748B] mt-1">
+                    Logged by {log.discarded_by_name || 'Staff'}
+                  </p>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
       </div>
-      
+
+      {/* Discard Modal */}
+      <Modal
+        open={Boolean(discardTarget)}
+        onClose={() => setDiscardTarget(null)}
+        title="Mark Unit as Discarded"
+        description={
+          discardTarget
+            ? `Batch #${discardTarget.id} (${discardTarget.blood_type}) — permanently records wastage`
+            : ''
+        }
+      >
+        <form onSubmit={handleConfirmDiscard} className="space-y-4">
+          <div>
+            <FieldLabel htmlFor="waste-reason" required>
+              Wastage Reason
+            </FieldLabel>
+            <textarea
+              id="waste-reason"
+              rows={3}
+              className={textareaBaseClass}
+              placeholder="e.g. Expired past shelf life, Damaged bag, Positive screening..."
+              value={discardReason}
+              onChange={(e) => setDiscardReason(e.target.value)}
+              required
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => setDiscardTarget(null)}
+              disabled={discardLoading}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="danger" loading={discardLoading}>
+              Confirm Discard
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
-};
-
-export default WastageView;
+}

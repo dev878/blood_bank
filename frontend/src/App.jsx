@@ -2,22 +2,23 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { useEffect } from 'react';
 import { useAuth } from './context/AuthContext';
 import { setTokenGetter } from './api/client';
-import Navbar from './components/Navbar';
+import { getHomeRoute } from './utils/roles';
+import { AuthShell, AppShell } from './components/Shells';
 import ProtectedRoute from './components/ProtectedRoute';
 import Login from './pages/Login';
 import Register from './pages/Register';
+import Unauthorized from './pages/Unauthorized';
 import Profile from './pages/donor/Profile';
 import DonorHistory from './pages/donor/History';
-import DonorSearch from './pages/bloodbank/DonorSearch';
+import PassportView from './pages/donor/PassportView';
+import CompleteProfile from './pages/donor/CompleteProfile';
 import StaffDashboard from './pages/bloodbank/StaffDashboard';
+import DonorSearch from './pages/bloodbank/DonorSearch';
 import InventoryView from './pages/bloodbank/InventoryView';
 import WastageView from './pages/bloodbank/WastageView';
 import RequestsView from './pages/bloodbank/RequestsView';
 import HospitalDashboard from './pages/hospital/HospitalDashboard';
 import PatientPortal from './pages/hospital/PatientPortal';
-import PassportView from './pages/donor/PassportView';
-import CompleteProfile from './pages/donor/CompleteProfile';
-import Unauthorized from './pages/Unauthorized';
 
 export default function App() {
   const { token, isAuthenticated, user } = useAuth();
@@ -26,50 +27,159 @@ export default function App() {
     setTokenGetter(() => token);
   }, [token]);
 
-  const getDefaultRoute = () => {
-    if (!isAuthenticated) return '/login';
-    const routes = {
-      donor: '/donor/profile',
-      blood_bank_staff: '/staff/dashboard',
-      hospital_admin: '/hospital/dashboard',
-    };
-    return routes[user?.role] || '/login';
-  };
+  const defaultRoute = isAuthenticated ? getHomeRoute(user?.role) : '/login';
 
   return (
-    <div className="app-layout">
-      <Navbar />
-      <main className="main-content">
-        <Routes>
-          {/* Public */}
-          <Route path="/login" element={<Login />} />
-          <Route path="/register" element={<Register />} />
+    <Routes>
+      {/* AuthShell Routes */}
+      <Route
+        path="/login"
+        element={
+          isAuthenticated ? (
+            <Navigate to={defaultRoute} replace />
+          ) : (
+            <AuthShell>
+              <Login />
+            </AuthShell>
+          )
+        }
+      />
+      <Route
+        path="/register"
+        element={
+          <AuthShell>
+            <Register />
+          </AuthShell>
+        }
+      />
+      <Route
+        path="/donor/complete-profile"
+        element={
+          <ProtectedRoute roles={['donor']}>
+            <AuthShell>
+              <CompleteProfile />
+            </AuthShell>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/unauthorized"
+        element={
+          <AuthShell>
+            <Unauthorized />
+          </AuthShell>
+        }
+      />
 
-          {/* Donor routes */}
-          <Route path="/donor/profile" element={<ProtectedRoute roles={['donor']}><Profile /></ProtectedRoute>} />
-          <Route path="/donor/history" element={<ProtectedRoute roles={['donor']}><DonorHistory /></ProtectedRoute>} />
-          <Route path="/donor/passport" element={<ProtectedRoute roles={['donor']}><PassportView /></ProtectedRoute>} />
-          <Route path="/donor/complete-profile" element={<ProtectedRoute roles={['donor']}><CompleteProfile /></ProtectedRoute>} />
+      {/* Donor AppShell Routes */}
+      <Route
+        path="/donor/profile"
+        element={
+          <ProtectedRoute roles={['donor']}>
+            <AppShell>
+              <Profile />
+            </AppShell>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/donor/history"
+        element={
+          <ProtectedRoute roles={['donor']}>
+            <AppShell>
+              <DonorHistory />
+            </AppShell>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/donor/passport"
+        element={
+          <ProtectedRoute roles={['donor']}>
+            <AppShell>
+              <PassportView />
+            </AppShell>
+          </ProtectedRoute>
+        }
+      />
 
-          {/* Blood Bank Routes */}
-          <Route path="/staff/dashboard" element={<ProtectedRoute roles={['blood_bank_staff']}><StaffDashboard /></ProtectedRoute>} />
-          <Route path="/staff/donors" element={<ProtectedRoute roles={['blood_bank_staff']}><DonorSearch /></ProtectedRoute>} />
-          <Route path="/staff/inventory" element={<ProtectedRoute roles={['blood_bank_staff']}><InventoryView /></ProtectedRoute>} />
-          <Route path="/staff/wastage" element={<ProtectedRoute roles={['blood_bank_staff']}><WastageView /></ProtectedRoute>} />
-          <Route path="/staff/requests" element={<ProtectedRoute roles={['blood_bank_staff']}><RequestsView /></ProtectedRoute>} />
+      {/* Blood Bank Staff AppShell Routes */}
+      <Route
+        path="/staff/dashboard"
+        element={
+          <ProtectedRoute roles={['blood_bank_staff']}>
+            <AppShell>
+              <StaffDashboard />
+            </AppShell>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/staff/donors"
+        element={
+          <ProtectedRoute roles={['blood_bank_staff']}>
+            <AppShell>
+              <DonorSearch />
+            </AppShell>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/staff/inventory"
+        element={
+          <ProtectedRoute roles={['blood_bank_staff']}>
+            <AppShell>
+              <InventoryView />
+            </AppShell>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/staff/wastage"
+        element={
+          <ProtectedRoute roles={['blood_bank_staff']}>
+            <AppShell>
+              <WastageView />
+            </AppShell>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/staff/requests"
+        element={
+          <ProtectedRoute roles={['blood_bank_staff']}>
+            <AppShell>
+              <RequestsView />
+            </AppShell>
+          </ProtectedRoute>
+        }
+      />
 
-          {/* Hospital Routes */}
-          <Route path="/hospital/dashboard" element={<ProtectedRoute roles={['hospital_admin']}><HospitalDashboard /></ProtectedRoute>} />
-          <Route path="/hospital/patients" element={<ProtectedRoute roles={['hospital_admin']}><PatientPortal /></ProtectedRoute>} />
+      {/* Hospital AppShell Routes */}
+      <Route
+        path="/hospital/dashboard"
+        element={
+          <ProtectedRoute roles={['hospital_admin']}>
+            <AppShell>
+              <HospitalDashboard />
+            </AppShell>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/hospital/patients"
+        element={
+          <ProtectedRoute roles={['hospital_admin']}>
+            <AppShell>
+              <PatientPortal />
+            </AppShell>
+          </ProtectedRoute>
+        }
+      />
 
-          {/* Unauthorized */}
-          <Route path="/unauthorized" element={<Unauthorized />} />
-
-          {/* Catch-all */}
-          <Route path="/" element={<Navigate to={getDefaultRoute()} replace />} />
-          <Route path="*" element={<Navigate to={getDefaultRoute()} replace />} />
-        </Routes>
-      </main>
-    </div>
+      {/* Catch-all */}
+      <Route path="/" element={<Navigate to={defaultRoute} replace />} />
+      <Route path="*" element={<Navigate to={defaultRoute} replace />} />
+    </Routes>
   );
 }

@@ -1,0 +1,46 @@
+const { validateEnv, getPort } = require('./config/env');
+const { closePool } = require('./config/db');
+const { createApp } = require('./app');
+
+function startServer() {
+  validateEnv();
+  const port = getPort();
+  const app = createApp();
+
+  const server = app.listen(port, () => {
+    console.log(`[server] BloodBridge API listening on port ${port}`);
+  });
+
+  let shuttingDown = false;
+  async function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[server] Received ${signal}, shutting down gracefully...`);
+
+    server.close(async () => {
+      try {
+        await closePool();
+        console.log('[server] Database pool closed.');
+      } catch (err) {
+        console.error('[server] Error closing database pool:', err.message);
+      }
+      process.exit(0);
+    });
+
+    setTimeout(() => {
+      console.error('[server] Forced shutdown after timeout.');
+      process.exit(1);
+    }, 10000).unref();
+  }
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+
+  return server;
+}
+
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = { startServer };

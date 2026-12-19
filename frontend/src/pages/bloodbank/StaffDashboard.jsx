@@ -1,15 +1,42 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  Droplet,
+  Plus,
+  Users,
+  ClipboardList,
+} from 'lucide-react';
 import * as donorAPI from '../../api/donor';
 import * as donationAPI from '../../api/donation';
 import * as inventoryAPI from '../../api/inventory';
+import * as requestAPI from '../../api/request';
+import Button from '../../components/ui/Button';
+import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/Card';
+import StatCard from '../../components/ui/StatCard';
+import StatusBadge from '../../components/ui/StatusBadge';
+import EmptyState from '../../components/ui/EmptyState';
+import Modal from '../../components/ui/Modal';
+import { useToast } from '../../components/ui/ToastProvider';
+import {
+  AlertBanner,
+  FieldLabel,
+  inputBaseClass,
+  selectBaseClass,
+  textareaBaseClass,
+} from '../../components/ui/FormControls';
 
 export default function StaffDashboard() {
+  const toast = useToast();
+
   const [availability, setAvailability] = useState([]);
   const [recentDonations, setRecentDonations] = useState([]);
-  const [donors, setDonors] = useState([]);
+  const [eligibleDonors, setEligibleDonors] = useState([]);
+  const [expiringCount, setExpiringCount] = useState(0);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [loading, setLoading] = useState(true);
 
-  // Record donation modal state
+  // Record donation modal
   const [showRecordModal, setShowRecordModal] = useState(false);
   const [donorId, setDonorId] = useState('');
   const [donationUnits, setDonationUnits] = useState('1');
@@ -19,55 +46,83 @@ export default function StaffDashboard() {
   const [recordLoading, setRecordLoading] = useState(false);
   const [recordError, setRecordError] = useState('');
 
-  useEffect(() => {
-    fetchDashboard();
-  }, []);
-
-  const fetchDashboard = async () => {
+  const fetchDashboard = useCallback(async () => {
     try {
-      const [avail, donations] = await Promise.allSettled([
-        inventoryAPI.getAvailability(),
-        donationAPI.list({ limit: 10 }),
-      ]);
-      if (avail.status === 'fulfilled') setAvailability(avail.value.availability || []);
-      if (donations.status === 'fulfilled') setRecentDonations(donations.value.donations || []);
-    } catch (err) {
-      console.error('Dashboard fetch error:', err);
+      const [availRes, donationsRes, expiringRes, requestsRes, donorsRes] =
+        await Promise.allSettled([
+          inventoryAPI.getAvailability(),
+          donationAPI.list({ limit: 8 }),
+          inventoryAPI.getExpiring(),
+          requestAPI.getAllRequests(),
+          donorAPI.listDonors(),
+        ]);
+
+      if (availRes.status === 'fulfilled') {
+        setAvailability(availRes.value.availability || []);
+      }
+      if (donationsRes.status === 'fulfilled') {
+        setRecentDonations(donationsRes.value.donations || []);
+      }
+      if (expiringRes.status === 'fulfilled') {
+        const list = expiringRes.value.expiring || [];
+        setExpiringCount(expiringRes.value.count ?? list.length);
+      }
+      if (requestsRes.status === 'fulfilled') {
+        const reqs = requestsRes.value.requests || [];
+        setPendingRequestsCount(
+          reqs.filter((r) => r.status === 'pending' || r.status === 'partially_fulfilled')
+            .length
+        );
+      }
+      if (donorsRes.status === 'fulfilled') {
+        const allDonors = donorsRes.value.donors || [];
+        setEligibleDonors(allDonors.filter((d) => d.status === 'eligible'));
+      }
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    fetchDashboard();
+  }, [fetchDashboard]);
 
   const handleOpenRecordModal = async () => {
+    setRecordError('');
     setShowRecordModal(true);
     try {
-      // Force destroying browser cache with a timestamp
-      const res = await donorAPI.listDonors({ _t: Date.now() });
+      const res = await donorAPI.listDonors();
       const fullList = res.donors || [];
-      // Only show eligible donors
-      setDonors(fullList.filter(d => d.status === 'eligible'));
-    } catch (err) {
-      alert('Failed to load eligible donors. Check network connection.');
-      setDonors([]);
+      setEligibleDonors(fullList.filter((d) => d.status === 'eligible'));
+    } catch {
+      toast.error('Failed to refresh eligible donors list.');
     }
   };
 
   const handleRecordDonation = async (e) => {
     e.preventDefault();
     setRecordError('');
-    setRecordLoading(true);
 
+    const parsedUnits = parseInt(donationUnits, 10);
+    if (!Number.isInteger(parsedUnits) || parsedUnits < 1 || parsedUnits > 5) {
+      setRecordError('Units must be a whole number between 1 and 5.');
+      return;
+    }
+
+    setRecordLoading(true);
     try {
       await donationAPI.record({
-        donor_id: parseInt(donorId),
-        units: parseFloat(donationUnits),
+        donor_id: parseInt(donorId, 10),
+        units: parsedUnits,
         donation_type: donationType,
         hemoglobin_reading: hemoglobin ? parseFloat(hemoglobin) : null,
-        staff_notes: notes || null,
+        staff_notes: notes.trim() || null,
       });
 
+      toast.success('Donation recorded and inventory updated.');
       setShowRecordModal(false);
       setDonorId('');
+      setDonationUnits('1');
       setHemoglobin('');
       setNotes('');
       fetchDashboard();
@@ -78,69 +133,185 @@ export default function StaffDashboard() {
     }
   };
 
-  const totalUnits = availability.reduce((sum, a) => sum + parseFloat(a.units_available || 0), 0);
-  const expiringSoon = availability.reduce((sum, a) => sum + parseInt(a.expiring_soon || 0), 0);
+  const totalUnits = availability.reduce(
+    (sum, a) => sum + parseFloat(a.units_available || 0),
+    0
+  );
+  const availExpiring = availability.reduce(
+    (sum, a) => sum + parseInt(a.expiring_soon || 0, 10),
+    0
+  );
+  const displayedExpiring = Math.max(expiringCount, availExpiring);
+  const selectedDonor = eligibleDonors.find((d) => String(d.id) === String(donorId));
+  const isMale = selectedDonor?.gender?.toLowerCase() === 'male';
+  const minHb = isMale ? '13.0' : '12.5';
 
   if (loading) {
-    return <div className="loading-container"><div className="spinner"></div><span>Loading dashboard...</span></div>;
+    return (
+      <div className="space-y-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map((i) => (
+            <div
+              key={i}
+              className="h-28 rounded-xl bg-white border border-[#E2E8F0] animate-pulse"
+            />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="h-72 rounded-xl bg-white border border-[#E2E8F0] animate-pulse" />
+          <div className="h-72 rounded-xl bg-white border border-[#E2E8F0] animate-pulse" />
+        </div>
+      </div>
+    );
   }
 
   return (
-    <div>
-      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+    <div className="space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1>Blood Bank Dashboard</h1>
-          <p>Inventory overview, donations, and staff operations</p>
+          <h1 className="text-2xl font-bold text-[#0F172A] tracking-tight">
+            Blood Bank Operations
+          </h1>
+          <p className="text-sm text-[#64748B] mt-0.5">
+            Real-time stock availability, collections, and hospital fulfillment queue
+          </p>
         </div>
-        <button className="btn btn-primary" onClick={handleOpenRecordModal}>
-          + Record Donation
-        </button>
+        <Button variant="primary" onClick={handleOpenRecordModal}>
+          <Plus className="h-4 w-4" />
+          Record Donation
+        </Button>
       </div>
 
-      {/* Stats */}
-      <div className="stats-grid">
-        <div className="stat-card">
-          <div className="stat-value" style={{ color: 'var(--color-primary)' }}>{totalUnits}</div>
-          <div className="stat-label">Total Units Available</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-value" style={{ color: 'var(--color-info)' }}>{availability.length}</div>
-          <div className="stat-label">Blood Types in Stock</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-value" style={{ color: expiringSoon > 0 ? 'var(--color-warning)' : 'var(--color-success)' }}>{expiringSoon}</div>
-          <div className="stat-label">Expiring in 7 Days</div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-value" style={{ color: 'var(--color-success)' }}>{donors.length}</div>
-          <div className="stat-label">Eligible Donors</div>
-        </div>
+      {/* KPI Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          label="Units Available"
+          value={totalUnits}
+          sublabel={`${availability.length} blood groups stocked`}
+          icon={Droplet}
+          tone="crimson"
+        />
+        <StatCard
+          label="Active Requests"
+          value={pendingRequestsCount}
+          sublabel="Pending hospital dispatches"
+          icon={ClipboardList}
+          tone={pendingRequestsCount > 0 ? 'info' : 'slate'}
+        />
+        <StatCard
+          label="Expiring in 7 Days"
+          value={displayedExpiring}
+          sublabel="Requires FIFO dispatch or review"
+          icon={AlertTriangle}
+          tone={displayedExpiring > 0 ? 'amber' : 'emerald'}
+        />
+        <StatCard
+          label="Eligible Donors"
+          value={eligibleDonors.length}
+          sublabel="Cleared for collection"
+          icon={Users}
+          tone="emerald"
+        />
       </div>
 
-      {/* Inventory by Blood Type */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', marginBottom: '2rem' }}>
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">Inventory by Blood Type</h3>
-          </div>
+      {/* Tables */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <Card className="overflow-hidden">
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Activity className="h-4 w-4 text-[#DC2626]" />
+              <CardTitle>Inventory by Blood Type</CardTitle>
+            </div>
+          </CardHeader>
           {availability.length === 0 ? (
-            <div className="empty-state"><p>No inventory data</p></div>
+            <CardContent>
+              <EmptyState
+                icon={Droplet}
+                title="No inventory stocked"
+                description="Record a verified donation to populate blood bank inventory."
+              />
+            </CardContent>
           ) : (
-            <div className="table-container">
-              <table>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr><th>Blood Type</th><th>Available</th><th>Reserved</th><th>Expiring Soon</th></tr>
+                  <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                    <th className="py-3 px-5">Blood Type</th>
+                    <th className="py-3 px-4">Available</th>
+                    <th className="py-3 px-4">Reserved</th>
+                    <th className="py-3 px-5 text-right">Expiring (7d)</th>
+                  </tr>
                 </thead>
-                <tbody>
-                  {availability.map((a) => (
-                    <tr key={a.blood_type}>
-                      <td style={{ fontWeight: 700, color: 'var(--color-primary)' }}>{a.blood_type}</td>
-                      <td>{parseFloat(a.units_available).toFixed(0)}</td>
-                      <td>{parseFloat(a.units_reserved).toFixed(0)}</td>
-                      <td>
-                        <span className={`badge ${parseInt(a.expiring_soon) > 0 ? 'badge-warning' : 'badge-success'}`}>
-                          {a.expiring_soon}
-                        </span>
+                <tbody className="divide-y divide-[#E2E8F0] text-sm">
+                  {availability.map((a) => {
+                    const exp = parseInt(a.expiring_soon || 0, 10);
+                    return (
+                      <tr key={a.blood_type} className="hover:bg-[#F8FAFC]">
+                        <td className="py-3 px-5 font-bold text-[#DC2626]">
+                          {a.blood_type}
+                        </td>
+                        <td className="py-3 px-4 font-medium text-[#0F172A] tabular-nums">
+                          {parseFloat(a.units_available || 0).toFixed(0)}
+                        </td>
+                        <td className="py-3 px-4 text-[#475569] tabular-nums">
+                          {parseFloat(a.units_reserved || 0).toFixed(0)}
+                        </td>
+                        <td className="py-3 px-5 text-right">
+                          <StatusBadge
+                            status={exp > 0 ? 'warning' : 'success'}
+                            label={`${exp}`}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+
+        <Card className="overflow-hidden">
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Droplet className="h-4 w-4 text-[#DC2626]" />
+              <CardTitle>Recent Donations</CardTitle>
+            </div>
+          </CardHeader>
+          {recentDonations.length === 0 ? (
+            <CardContent>
+              <EmptyState
+                icon={Droplet}
+                title="No recent donations"
+                description="Completed collections will appear in this log."
+              />
+            </CardContent>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
+                    <th className="py-3 px-5">Donor</th>
+                    <th className="py-3 px-4">Type</th>
+                    <th className="py-3 px-4">Units</th>
+                    <th className="py-3 px-5 text-right">Date</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8F0] text-sm">
+                  {recentDonations.map((d) => (
+                    <tr key={d.id} className="hover:bg-[#F8FAFC]">
+                      <td className="py-3 px-5 font-medium text-[#0F172A]">
+                        {d.donor_name}
+                      </td>
+                      <td className="py-3 px-4 font-bold text-[#DC2626]">
+                        {d.blood_type}
+                      </td>
+                      <td className="py-3 px-4 text-[#475569] tabular-nums">
+                        {d.units}
+                      </td>
+                      <td className="py-3 px-5 text-right text-xs text-[#64748B] tabular-nums">
+                        {new Date(d.donation_date).toLocaleDateString()}
                       </td>
                     </tr>
                   ))}
@@ -148,111 +319,131 @@ export default function StaffDashboard() {
               </table>
             </div>
           )}
-        </div>
-
-        <div className="card">
-          <div className="card-header">
-            <h3 className="card-title">Recent Donations</h3>
-          </div>
-          {recentDonations.length === 0 ? (
-            <div className="empty-state"><p>No donations recorded yet</p></div>
-          ) : (
-            <div className="table-container">
-              <table>
-                <thead>
-                  <tr><th>Donor</th><th>Type</th><th>Units</th><th>Date</th></tr>
-                </thead>
-                <tbody>
-                  {recentDonations.map((d) => (
-                    <tr key={d.id}>
-                      <td style={{ fontWeight: 500 }}>{d.donor_name}</td>
-                      <td><span style={{ fontWeight: 700, color: 'var(--color-primary)' }}>{d.blood_type}</span></td>
-                      <td>{d.units}</td>
-                      <td>{new Date(d.donation_date).toLocaleDateString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+        </Card>
       </div>
 
       {/* Record Donation Modal */}
-      {showRecordModal && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000,
-        }}>
-          <div className="card" style={{ width: '480px', maxHeight: '90vh', overflowY: 'auto' }}>
-            <div className="card-header">
-              <h3 className="card-title">Record Donation</h3>
-              <button className="btn btn-sm btn-secondary" onClick={() => setShowRecordModal(false)}>✕</button>
+      <Modal
+        open={showRecordModal}
+        onClose={() => setShowRecordModal(false)}
+        title="Record Blood Donation"
+        description="Log a verified collection from an eligible donor"
+      >
+        {recordError && (
+          <AlertBanner tone="error" className="mb-4">
+            {recordError}
+          </AlertBanner>
+        )}
+
+        <form id="record-donation-form" onSubmit={handleRecordDonation} className="space-y-4">
+          <div>
+            <FieldLabel htmlFor="rec-donor" required>
+              Eligible Donor
+            </FieldLabel>
+            <select
+              id="rec-donor"
+              className={selectBaseClass}
+              value={donorId}
+              onChange={(e) => setDonorId(e.target.value)}
+              required
+            >
+              <option value="">Select eligible donor</option>
+              {eligibleDonors.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.full_name} ({d.blood_type}) — {d.gender || 'Gender N/A'}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {selectedDonor && (
+            <div className="p-3 rounded-lg bg-sky-50 border border-sky-200 text-xs text-sky-900">
+              <p className="font-semibold">
+                {selectedDonor.full_name} · {selectedDonor.blood_type}
+              </p>
+              <p className="mt-0.5">
+                Minimum Hemoglobin Required:{' '}
+                <strong className="tabular-nums">&ge; {minHb} g/dL</strong> (
+                {isMale ? 'Male threshold' : 'Female / Other threshold'})
+              </p>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <FieldLabel htmlFor="rec-units" required>
+                Units (1–5)
+              </FieldLabel>
+              <input
+                id="rec-units"
+                type="number"
+                className={`${inputBaseClass} tabular-nums`}
+                value={donationUnits}
+                onChange={(e) => setDonationUnits(e.target.value)}
+                min={1}
+                max={5}
+                step={1}
+                required
+              />
             </div>
 
-            {recordError && <div className="alert alert-error"><span>⚠️</span><span>{recordError}</span></div>}
-
-            <form onSubmit={handleRecordDonation}>
-              <div className="form-group">
-                <label className="form-label">Donor</label>
-                <select className="form-select" value={donorId} onChange={(e) => setDonorId(e.target.value)} required>
-                  <option value="">Select eligible donor</option>
-                  {donors.map((d) => (
-                    <option key={d.id} value={d.id}>{d.full_name} ({d.blood_type}) — {d.gender || 'Gender N/A'}</option>
-                  ))}
-                </select>
-              </div>
-              {donorId && (() => {
-                const selectedDonor = donors.find(d => String(d.id) === String(donorId));
-                const isMale = selectedDonor?.gender?.toLowerCase() === 'male';
-                const minHb = isMale ? 13.0 : 12.5;
-                return (
-                  <div style={{
-                    padding: '0.75rem 1rem', marginBottom: '1rem', borderRadius: '8px',
-                    background: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.2)',
-                    fontSize: '13px', color: 'var(--text-secondary)'
-                  }}>
-                    <strong style={{ color: 'var(--text-primary)' }}>
-                      {selectedDonor?.full_name}
-                    </strong> — Gender: <strong>{selectedDonor?.gender || 'Unknown'}</strong>
-                    <br />
-                    Minimum Hemoglobin Required: <strong style={{ color: 'var(--primary-color)' }}>≥ {minHb} g/dL</strong>
-                    <span style={{ color: 'var(--text-muted)', marginLeft: '4px' }}>
-                      ({isMale ? 'Male threshold' : 'Female/Other threshold'})
-                    </span>
-                  </div>
-                );
-              })()}
-              <div className="form-group">
-                <label className="form-label">Units</label>
-                <input type="number" className="form-input" value={donationUnits} onChange={(e) => setDonationUnits(e.target.value)} min="0.5" max="2" step="0.5" required />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Donation Type</label>
-                <select className="form-select" value={donationType} onChange={(e) => setDonationType(e.target.value)}>
-                  <option value="voluntary">Voluntary</option>
-                  <option value="replacement">Replacement</option>
-                </select>
-              </div>
-              <div className="form-group">
-                <label className="form-label">Hemoglobin Reading (g/dL)</label>
-                <input type="number" className="form-input" value={hemoglobin} onChange={(e) => setHemoglobin(e.target.value)} step="0.1" min="7" max="20" placeholder={(() => {
-                  const sel = donors.find(d => String(d.id) === String(donorId));
-                  const isMale = sel?.gender?.toLowerCase() === 'male';
-                  return isMale ? 'Min 13.0 for Male' : 'Min 12.5 for Female/Other';
-                })()} />
-              </div>
-              <div className="form-group">
-                <label className="form-label">Staff Notes</label>
-                <textarea className="form-textarea" value={notes} onChange={(e) => setNotes(e.target.value)} rows="2" placeholder="Any notes about this donation..." />
-              </div>
-              <button type="submit" className="btn btn-primary btn-block" disabled={recordLoading}>
-                {recordLoading ? 'Recording...' : 'Record Donation'}
-              </button>
-            </form>
+            <div>
+              <FieldLabel htmlFor="rec-type" required>
+                Donation Type
+              </FieldLabel>
+              <select
+                id="rec-type"
+                className={selectBaseClass}
+                value={donationType}
+                onChange={(e) => setDonationType(e.target.value)}
+              >
+                <option value="voluntary">Voluntary</option>
+                <option value="replacement">Replacement</option>
+              </select>
+            </div>
           </div>
-        </div>
-      )}
+
+          <div>
+            <FieldLabel htmlFor="rec-hb">Hemoglobin Reading (g/dL)</FieldLabel>
+            <input
+              id="rec-hb"
+              type="number"
+              className={`${inputBaseClass} tabular-nums`}
+              value={hemoglobin}
+              onChange={(e) => setHemoglobin(e.target.value)}
+              step="0.1"
+              min="7"
+              max="20"
+              placeholder={selectedDonor ? `Min ${minHb} g/dL` : 'e.g. 13.8'}
+            />
+          </div>
+
+          <div>
+            <FieldLabel htmlFor="rec-notes">Clinical Staff Notes</FieldLabel>
+            <textarea
+              id="rec-notes"
+              rows={2}
+              className={textareaBaseClass}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Collection observations or donor feedback..."
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <Button
+              variant="secondary"
+              onClick={() => setShowRecordModal(false)}
+              disabled={recordLoading}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={recordLoading}>
+              {recordLoading ? 'Recording...' : 'Record Donation'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

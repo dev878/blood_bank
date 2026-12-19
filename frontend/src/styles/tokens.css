@@ -1,0 +1,32 @@
+:root {
+  /* Crisp Light Clinical Editorial Surface Palette */
+  --bg-canvas: #F8FAFC;
+  --bg-card: #FFFFFF;
+  --bg-muted: #F1F5F9;
+  --border-subtle: #E2E8F0;
+  --border-strong: #CBD5E1;
+
+  /* Ink Hierarchy */
+  --ink-primary: #0F172A;
+  --ink-secondary: #475569;
+  --ink-muted: #64748B;
+
+  /* Crimson Pulse Accent */
+  --accent-primary: #DC2626;
+  --accent-hover: #B91C1C;
+  --accent-soft: #FEF2F2;
+
+  /* Semantic Clinical Signals */
+  --semantic-emerald: #059669;
+  --semantic-amber: #D97706;
+  --semantic-rose: #E11D48;
+  --semantic-info: #0284C7;
+
+  /* Typography */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Elevation */
+  --shadow-card: 0 1px 2px 0 rgba(15, 23, 42, 0.04), 0 1px 3px 0 rgba(15, 23, 42, 0.03);
+  --shadow-elevated: 0 10px 25px -5px rgba(15, 23, 42, 0.08), 0 4px 10px -6px rgba(15, 23, 42, 0.04);
+}

@@ -1,62 +1,70 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { Check, Droplet, Building2, FlaskConical } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { register as registerAPI } from '../api/auth';
-import { createDonor } from '../api/donor';
+import * as authAPI from '../api/auth';
+import * as donorAPI from '../api/donor';
 import * as hospitalAPI from '../api/hospital';
-import api from '../api/client';
 import { setTokenGetter } from '../api/client';
+import { formatAbhaId } from '../utils/roles';
+import BloodBridgeMark from '../components/BloodBridgeMark';
+import Button from '../components/ui/Button';
+import PasswordInput from '../components/ui/PasswordInput';
+import {
+  AlertBanner,
+  FieldLabel,
+  inputBaseClass,
+  selectBaseClass,
+  textareaBaseClass,
+} from '../components/ui/FormControls';
+
+const BLOOD_TYPES = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+
+const ROLE_OPTIONS = [
+  { key: 'donor', label: 'Donor', icon: Droplet, step2Title: 'Donor Profile' },
+  { key: 'hospital_admin', label: 'Hospital', icon: Building2, step2Title: 'Hospital Details' },
+  { key: 'blood_bank_staff', label: 'Blood Bank Staff', icon: FlaskConical, step2Title: 'Blood Bank Details' },
+];
 
 export default function Register() {
   const [step, setStep] = useState(1);
+  const [role, setRole] = useState('donor');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const { login, token } = useAuth();
+
+  const { register: authRegister } = useAuth();
   const navigate = useNavigate();
 
-  // Step 1 fields
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
+  // Step 1: Account fields (zero overlap with Step 2)
   const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [abhaId, setAbhaId] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
 
-  // Role selector
-  const [role, setRole] = useState('donor');
-
-  const formatAbhaId = (value) => {
-    const digits = value.replace(/\D/g, '');
-    let formatted = '';
-    if (digits.length > 0) formatted += digits.substring(0, 2);
-    if (digits.length > 2) formatted += '-' + digits.substring(2, 6);
-    if (digits.length > 6) formatted += '-' + digits.substring(6, 10);
-    if (digits.length > 10) formatted += '-' + digits.substring(10, 14);
-    return formatted;
-  };
-
-  const handleAbhaChange = (e) => {
-    setAbhaId(formatAbhaId(e.target.value));
-  };
-
-  // Donor Step 2 fields
+  // Step 2: Donor fields
   const [bloodType, setBloodType] = useState('');
-  const [dateOfBirth, setDateOfBirth] = useState('');
   const [gender, setGender] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
   const [donorAddress, setDonorAddress] = useState('');
 
-  // Hospital Step 2 fields
+  // Step 2: Hospital fields
   const [hospitalName, setHospitalName] = useState('');
+  const [registrationNo, setRegistrationNo] = useState('');
   const [hospitalAddress, setHospitalAddress] = useState('');
   const [hospitalCity, setHospitalCity] = useState('');
   const [hospitalState, setHospitalState] = useState('');
   const [hospitalZip, setHospitalZip] = useState('');
-  const [registrationNo, setRegistrationNo] = useState('');
 
-  // Blood Bank Staff Step 2 fields
+  // Step 2: Blood Bank Staff fields
   const [bankName, setBankName] = useState('');
   const [bankAddress, setBankAddress] = useState('');
+  const [bankPhone, setBankPhone] = useState('');
   const [licenseNumber, setLicenseNumber] = useState('');
+
+  const activeRole = ROLE_OPTIONS.find((r) => r.key === role) || ROLE_OPTIONS[0];
+  const todayIso = new Date().toISOString().split('T')[0];
 
   const handleStep1 = async (e) => {
     e.preventDefault();
@@ -66,23 +74,30 @@ export default function Register() {
       setError('Passwords do not match.');
       return;
     }
-
     if (password.length < 6) {
       setError('Password must be at least 6 characters.');
       return;
     }
 
     setLoading(true);
-
     try {
-      // Send fullName and phone to ensure backend validation passes
-      const data = await registerAPI(email, password, role, fullName, phone, role === 'donor' ? abhaId : undefined);
+      const payload = {
+        email: email.trim(),
+        password,
+        full_name: fullName.trim(),
+        role,
+        phone: phone.trim() || undefined,
+      };
+      if (role === 'donor' && abhaId.trim()) {
+        payload.abha_id = abhaId.trim();
+      }
 
-      login(data.user, data.token);
+      const data = await authAPI.register(payload);
       setTokenGetter(() => data.token);
+      authRegister(data.user, data.token);
       setStep(2);
     } catch (err) {
-      setError(err.response?.data?.error || 'Registration failed.');
+      setError(err.response?.data?.error || 'Registration failed. Please verify your details.');
     } finally {
       setLoading(false);
     }
@@ -92,23 +107,21 @@ export default function Register() {
     e.preventDefault();
     setError('');
     setLoading(true);
-
     try {
-      await createDonor({
-        full_name: fullName,
+      await donorAPI.createDonor({
+        full_name: fullName.trim(),
         blood_type: bloodType,
         date_of_birth: dateOfBirth,
-        phone,
+        phone: phone.trim() || undefined,
         gender,
-        address: donorAddress,
+        address: donorAddress.trim() || undefined,
       });
       navigate('/donor/profile');
     } catch (err) {
       if (err.response?.status === 409) {
-        // Donor profile already exists, redirect gracefully
         navigate('/donor/profile');
       } else {
-        setError(err.response?.data?.error || 'Profile creation failed.');
+        setError(err.response?.data?.error || 'Failed to save donor profile.');
       }
     } finally {
       setLoading(false);
@@ -119,19 +132,18 @@ export default function Register() {
     e.preventDefault();
     setError('');
     setLoading(true);
-
     try {
       await hospitalAPI.register({
-        hospital_name: hospitalName,
-        address: hospitalAddress,
-        city: hospitalCity,
-        state: hospitalState,
-        zip_code: hospitalZip,
-        registration_no: registrationNo,
+        hospital_name: hospitalName.trim(),
+        registration_no: registrationNo.trim() || undefined,
+        address: hospitalAddress.trim(),
+        city: hospitalCity.trim(),
+        state: hospitalState.trim(),
+        zip_code: hospitalZip.trim() || undefined,
       });
       navigate('/hospital/dashboard');
     } catch (err) {
-      setError(err.response?.data?.error || 'Hospital registration failed.');
+      setError(err.response?.data?.error || 'Hospital setup failed.');
     } finally {
       setLoading(false);
     }
@@ -141,12 +153,12 @@ export default function Register() {
     e.preventDefault();
     setError('');
     setLoading(true);
-
     try {
-      await api.patch('/auth/update-bank', {
-        name: bankName,
-        address: bankAddress,
-        license_number: licenseNumber,
+      await authAPI.updateBank({
+        name: bankName.trim(),
+        address: bankAddress.trim(),
+        phone: bankPhone.trim() || phone.trim() || undefined,
+        license_number: licenseNumber.trim() || undefined,
       });
       navigate('/staff/dashboard');
     } catch (err) {
@@ -156,253 +168,453 @@ export default function Register() {
     }
   };
 
-  const bloodTypes = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
-
-  const roleLabels = {
-    donor: { title: 'Complete your donor profile', stepLabel: 'Donor Profile' },
-    hospital_admin: { title: 'Set up your hospital profile', stepLabel: 'Hospital Details' },
-    blood_bank_staff: { title: 'Set up your blood bank', stepLabel: 'Bank Details' },
-  };
-
   return (
-    <div className="auth-container">
-      <div className="auth-card">
-        <div className="auth-header">
-          <h1>Create Account</h1>
-          <p>{step === 1 ? 'Join the BloodBridge network' : roleLabels[role]?.title}</p>
+    <div className="w-full max-w-[520px]">
+      {/* Header */}
+      <div className="flex flex-col items-center text-center mb-5">
+        <div className="flex items-center gap-2.5 mb-2">
+          <BloodBridgeMark className="h-8 w-8" />
+          <span className="text-xl font-bold tracking-tight text-[#0F172A]">
+            BloodBridge
+          </span>
         </div>
+        <h1 className="text-lg font-semibold text-[#0F172A]">
+          {step === 1 ? 'Create your account' : `Complete ${activeRole.step2Title}`}
+        </h1>
+        <p className="text-xs text-[#64748B] mt-0.5">
+          {step === 1
+            ? 'Select your role and set up clinical access credentials'
+            : 'Provide profile details to activate your workspace'}
+        </p>
+      </div>
 
-        {/* Step indicator */}
-        <div className="step-indicator">
-          <div className={`step ${step === 1 ? 'active' : 'completed'}`}>
-            <span className="step-dot">{step > 1 ? '✓' : '1'}</span>
-            <span className="step-label">Account</span>
+      <div className="bg-white border border-[#E2E8F0] rounded-xl shadow-[var(--shadow-card)] p-5 sm:p-6">
+        {/* Stepper */}
+        <div className="flex items-center gap-3 mb-5">
+          <div className="flex items-center gap-2">
+            <span
+              className={[
+                'h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center tabular-nums',
+                step > 1
+                  ? 'bg-[#059669] text-white'
+                  : 'bg-[#DC2626] text-white',
+              ].join(' ')}
+            >
+              {step > 1 ? <Check className="h-3.5 w-3.5" /> : '1'}
+            </span>
+            <span className="text-xs font-semibold text-[#0F172A]">Account</span>
           </div>
-          <div className="step-line"></div>
-          <div className={`step ${step === 2 ? 'active' : ''}`}>
-            <span className="step-dot">2</span>
-            <span className="step-label">{roleLabels[role]?.stepLabel || 'Profile'}</span>
+          <div className="flex-1 h-px bg-[#E2E8F0]" />
+          <div className="flex items-center gap-2">
+            <span
+              className={[
+                'h-6 w-6 rounded-full text-xs font-semibold flex items-center justify-center tabular-nums',
+                step === 2
+                  ? 'bg-[#DC2626] text-white'
+                  : 'bg-[#F1F5F9] text-[#64748B] border border-[#E2E8F0]',
+              ].join(' ')}
+            >
+              2
+            </span>
+            <span
+              className={[
+                'text-xs font-medium',
+                step === 2 ? 'text-[#0F172A] font-semibold' : 'text-[#64748B]',
+              ].join(' ')}
+            >
+              {activeRole.step2Title}
+            </span>
           </div>
         </div>
 
         {error && (
-          <div className="alert alert-error">
-            <span>⚠️</span>
-            <span>{error}</span>
-          </div>
+          <AlertBanner tone="error" className="mb-4">
+            {error}
+          </AlertBanner>
         )}
 
         {step === 1 ? (
-          <form onSubmit={handleStep1}>
-            {/* Role tabs at the top */}
-            <div style={{
-              display: 'flex', gap: '0.5rem', marginBottom: '1.5rem',
-              background: 'var(--surface-color)', borderRadius: '10px', padding: '4px',
-              border: '1px solid var(--border-color)'
-            }}>
-              {[
-                { key: 'donor', icon: '🩸', label: 'Donor' },
-                { key: 'hospital_admin', icon: '🏥', label: 'Hospital' },
-                { key: 'blood_bank_staff', icon: '🏦', label: 'Staff' },
-              ].map(r => (
-                <button
-                  key={r.key}
-                  type="button"
-                  onClick={() => setRole(r.key)}
-                  style={{
-                    flex: 1, padding: '0.6rem 0.25rem', border: 'none', borderRadius: '8px',
-                    cursor: 'pointer', fontWeight: 600, fontSize: '0.8rem',
-                    transition: 'all 0.2s ease',
-                    background: role === r.key ? 'var(--primary-color)' : 'transparent',
-                    color: role === r.key ? '#fff' : 'var(--text-secondary)',
-                  }}
-                >
-                  <span style={{ display: 'block', fontSize: '1.2rem', marginBottom: '2px' }}>{r.icon}</span>
-                  {r.label}
-                </button>
-              ))}
+          <form onSubmit={handleStep1} className="space-y-4">
+            {/* Role Selector */}
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#F1F5F9] border border-[#E2E8F0]">
+              {ROLE_OPTIONS.map((r) => {
+                const Icon = r.icon;
+                const active = role === r.key;
+                return (
+                  <button
+                    key={r.key}
+                    type="button"
+                    onClick={() => setRole(r.key)}
+                    className={[
+                      'flex flex-col sm:flex-row items-center justify-center gap-1.5 py-2 px-2 rounded-md text-xs font-medium transition-colors cursor-pointer',
+                      active
+                        ? 'bg-white text-[#DC2626] shadow-xs border border-[#E2E8F0]'
+                        : 'text-[#475569] hover:text-[#0F172A]',
+                    ].join(' ')}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="text-center leading-tight">{r.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
-            {/* Role context banner */}
-            <div style={{
-              padding: '0.65rem 1rem', marginBottom: '1.25rem', borderRadius: '8px',
-              background: role === 'donor' ? 'rgba(220, 38, 38, 0.06)' : role === 'hospital_admin' ? 'rgba(59, 130, 246, 0.08)' : 'rgba(16, 185, 129, 0.08)',
-              border: `1px solid ${role === 'donor' ? 'rgba(220, 38, 38, 0.12)' : role === 'hospital_admin' ? 'rgba(59, 130, 246, 0.15)' : 'rgba(16, 185, 129, 0.15)'}`,
-              fontSize: '13px', color: 'var(--text-secondary)', textAlign: 'center',
-            }}>
-              {role === 'donor' && '🩸 Register as a blood donor — save lives with every donation'}
-              {role === 'hospital_admin' && '🏥 Register your hospital — request blood for patients in need'}
-              {role === 'blood_bank_staff' && '🏦 Register as blood bank staff — manage inventory & supply'}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <FieldLabel htmlFor="reg-name" required>
+                  {role === 'donor'
+                    ? 'Full Name'
+                    : role === 'hospital_admin'
+                      ? 'Administrator Name'
+                      : 'Staff Full Name'}
+                </FieldLabel>
+                <input
+                  id="reg-name"
+                  type="text"
+                  className={inputBaseClass}
+                  placeholder="Dr. Ananya Rao"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div>
+                <FieldLabel htmlFor="reg-phone">Phone Number</FieldLabel>
+                <input
+                  id="reg-phone"
+                  type="tel"
+                  className={inputBaseClass}
+                  placeholder="+91 98765 43210"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                />
+              </div>
             </div>
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="reg-name">
-                {role === 'donor' ? 'Full Name' : role === 'hospital_admin' ? 'Admin Full Name' : 'Staff Full Name'}
-              </label>
-              <input id="reg-name" type="text" className="form-input"
-                placeholder={role === 'donor' ? 'Your full name' : role === 'hospital_admin' ? 'Hospital administrator name' : 'Staff member name'}
-                value={fullName} onChange={(e) => setFullName(e.target.value)} required />
-            </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="reg-email">
-                {role === 'donor' ? 'Email' : role === 'hospital_admin' ? 'Official Email' : 'Staff Email'}
-              </label>
-              <input id="reg-email" type="email" className="form-input"
-                placeholder={role === 'donor' ? 'donor@email.com' : role === 'hospital_admin' ? 'admin@hospital.org' : 'staff@bloodbank.org'}
-                value={email} onChange={(e) => setEmail(e.target.value)} required />
-            </div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="reg-phone">
-                {role === 'donor' ? 'Phone' : role === 'hospital_admin' ? 'Hospital Contact Number' : 'Staff Contact Number'}
-              </label>
-              <input id="reg-phone" type="tel" className="form-input"
-                placeholder={role === 'donor' ? 'Your phone number' : role === 'hospital_admin' ? 'Hospital reception number' : 'Blood bank contact number'}
-                value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <div>
+              <FieldLabel htmlFor="reg-email" required>
+                {role === 'donor' ? 'Email Address' : 'Official Email Address'}
+              </FieldLabel>
+              <input
+                id="reg-email"
+                type="email"
+                className={inputBaseClass}
+                placeholder={
+                  role === 'donor'
+                    ? 'donor@example.com'
+                    : role === 'hospital_admin'
+                      ? 'admin@hospital.org'
+                      : 'staff@bloodbank.org'
+                }
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                required
+              />
             </div>
 
             {role === 'donor' && (
-              <div className="form-group">
-                <label className="form-label" htmlFor="reg-abha">ABHA Health ID</label>
-                <input id="reg-abha" type="text" className="form-input"
+              <div>
+                <FieldLabel htmlFor="reg-abha" required>
+                  ABHA Health ID
+                </FieldLabel>
+                <input
+                  id="reg-abha"
+                  type="text"
+                  className={`${inputBaseClass} font-mono`}
                   placeholder="XX-XXXX-XXXX-XXXX"
-                  value={abhaId} onChange={handleAbhaChange} maxLength="17" required />
+                  value={abhaId}
+                  onChange={(e) => setAbhaId(formatAbhaId(e.target.value))}
+                  maxLength={17}
+                  required
+                />
               </div>
             )}
 
-            {/* Hospital-specific field */}
-            {role === 'hospital_admin' && (
-              <div className="form-group">
-                <label className="form-label" htmlFor="reg-hosp-no">Hospital Registration Number</label>
-                <input id="reg-hosp-no" type="text" className="form-input"
-                  placeholder="e.g. HOSP-2026-XXXX"
-                  value={registrationNo} onChange={(e) => setRegistrationNo(e.target.value)} required />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <FieldLabel htmlFor="reg-password" required>
+                  Password
+                </FieldLabel>
+                <PasswordInput
+                  id="reg-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Min. 6 characters"
+                  autoComplete="new-password"
+                  required
+                />
               </div>
-            )}
-
-            {/* Blood Bank Staff-specific field */}
-            {role === 'blood_bank_staff' && (
-              <div className="form-group">
-                <label className="form-label" htmlFor="reg-bank-id">Blood Bank License / ID</label>
-                <input id="reg-bank-id" type="text" className="form-input"
-                  placeholder="e.g. BNK-2026-XXXX"
-                  value={licenseNumber} onChange={(e) => setLicenseNumber(e.target.value)} required />
-              </div>
-            )}
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-              <div className="form-group">
-                <label className="form-label" htmlFor="reg-password">Password</label>
-                <input id="reg-password" type="password" className="form-input" placeholder="Min 6 characters" value={password} onChange={(e) => setPassword(e.target.value)} required />
-              </div>
-              <div className="form-group">
-                <label className="form-label" htmlFor="reg-confirm">Confirm Password</label>
-                <input id="reg-confirm" type="password" className="form-input" placeholder="Confirm password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required />
+              <div>
+                <FieldLabel htmlFor="reg-confirm" required>
+                  Confirm Password
+                </FieldLabel>
+                <PasswordInput
+                  id="reg-confirm"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Repeat password"
+                  autoComplete="new-password"
+                  required
+                />
               </div>
             </div>
-            <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={loading}>
-              {loading ? 'Creating Account...' : `Continue as ${role === 'donor' ? 'Donor' : role === 'hospital_admin' ? 'Hospital' : 'Blood Bank Staff'} →`}
-            </button>
+
+            <Button type="submit" variant="primary" fullWidth loading={loading}>
+              {loading ? 'Creating account...' : `Continue as ${activeRole.label}`}
+            </Button>
           </form>
         ) : (
           <>
-            {/* ===== DONOR Step 2 ===== */}
             {role === 'donor' && (
-              <form onSubmit={handleStep2Donor}>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="reg-blood">Blood Type</label>
-                  <select id="reg-blood" className="form-select" value={bloodType} onChange={(e) => setBloodType(e.target.value)} required>
-                    <option value="">Select blood type</option>
-                    {bloodTypes.map((bt) => (
-                      <option key={bt} value={bt}>{bt}</option>
-                    ))}
-                  </select>
+              <form onSubmit={handleStep2Donor} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <FieldLabel htmlFor="reg-blood" required>
+                      Blood Type
+                    </FieldLabel>
+                    <select
+                      id="reg-blood"
+                      className={selectBaseClass}
+                      value={bloodType}
+                      onChange={(e) => setBloodType(e.target.value)}
+                      required
+                    >
+                      <option value="">Select blood type</option>
+                      {BLOOD_TYPES.map((bt) => (
+                        <option key={bt} value={bt}>
+                          {bt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <FieldLabel htmlFor="reg-gender" required>
+                      Gender
+                    </FieldLabel>
+                    <select
+                      id="reg-gender"
+                      className={selectBaseClass}
+                      value={gender}
+                      onChange={(e) => setGender(e.target.value)}
+                      required
+                    >
+                      <option value="">Select gender</option>
+                      <option value="Male">Male</option>
+                      <option value="Female">Female</option>
+                      <option value="Other">Other</option>
+                      <option value="Prefer not to say">Prefer not to say</option>
+                    </select>
+                  </div>
                 </div>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="reg-gender">Gender</label>
-                  <select id="reg-gender" className="form-select" value={gender} onChange={(e) => setGender(e.target.value)} required>
-                    <option value="">Select gender</option>
-                    <option value="Male">Male</option>
-                    <option value="Female">Female</option>
-                    <option value="Other">Other</option>
-                    <option value="Prefer not to say">Prefer not to say</option>
-                  </select>
+
+                <div>
+                  <FieldLabel htmlFor="reg-dob" required>
+                    Date of Birth
+                  </FieldLabel>
+                  <input
+                    id="reg-dob"
+                    type="date"
+                    className={inputBaseClass}
+                    value={dateOfBirth}
+                    max={todayIso}
+                    onChange={(e) => setDateOfBirth(e.target.value)}
+                    required
+                  />
                 </div>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="reg-dob">Date of Birth</label>
-                  <input id="reg-dob" type="date" className="form-input" value={dateOfBirth} max={new Date().toISOString().split("T")[0]} onChange={(e) => setDateOfBirth(e.target.value)} required />
+
+                <div>
+                  <FieldLabel htmlFor="reg-donor-addr">Residential Address</FieldLabel>
+                  <textarea
+                    id="reg-donor-addr"
+                    rows={2}
+                    className={textareaBaseClass}
+                    placeholder="Street, city, postal code"
+                    value={donorAddress}
+                    onChange={(e) => setDonorAddress(e.target.value)}
+                  />
                 </div>
-                <div className="form-group">
-                  <label className="form-label" htmlFor="reg-address">Address</label>
-                  <textarea id="reg-address" className="form-textarea" placeholder="Your address" value={donorAddress} onChange={(e) => setDonorAddress(e.target.value)} rows="3"></textarea>
-                </div>
-                <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={loading}>
-                  {loading ? 'Saving Profile...' : 'Complete Registration'}
-                </button>
+
+                <Button type="submit" variant="primary" fullWidth loading={loading}>
+                  {loading ? 'Saving profile...' : 'Complete Donor Registration'}
+                </Button>
               </form>
             )}
 
-            {/* ===== HOSPITAL Step 2 ===== */}
             {role === 'hospital_admin' && (
-              <form onSubmit={handleStep2Hospital}>
-                <div className="form-group">
-                  <label className="form-label">Hospital / Clinic Name</label>
-                  <input className="form-input" placeholder="e.g. City General Hospital" value={hospitalName} onChange={(e) => setHospitalName(e.target.value)} required />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Official Registration No. (Optional)</label>
-                  <input className="form-input" placeholder="e.g. HOSP-9921-XX" value={registrationNo} onChange={(e) => setRegistrationNo(e.target.value)} />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">Full Address</label>
-                  <textarea className="form-textarea" placeholder="123 Medical Drive..." rows="2" value={hospitalAddress} onChange={(e) => setHospitalAddress(e.target.value)} required></textarea>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
-                  <div className="form-group">
-                    <label className="form-label">City</label>
-                    <input className="form-input" placeholder="City" value={hospitalCity} onChange={(e) => setHospitalCity(e.target.value)} required />
+              <form onSubmit={handleStep2Hospital} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <FieldLabel htmlFor="reg-hosp-name" required>
+                      Hospital / Clinic Name
+                    </FieldLabel>
+                    <input
+                      id="reg-hosp-name"
+                      type="text"
+                      className={inputBaseClass}
+                      placeholder="City General Hospital"
+                      value={hospitalName}
+                      onChange={(e) => setHospitalName(e.target.value)}
+                      required
+                    />
                   </div>
-                  <div className="form-group">
-                    <label className="form-label">State</label>
-                    <input className="form-input" placeholder="State/Region" value={hospitalState} onChange={(e) => setHospitalState(e.target.value)} required />
+                  <div>
+                    <FieldLabel htmlFor="reg-hosp-no">
+                      Official Registration No.
+                    </FieldLabel>
+                    <input
+                      id="reg-hosp-no"
+                      type="text"
+                      className={`${inputBaseClass} font-mono`}
+                      placeholder="HOSP-2026-001"
+                      value={registrationNo}
+                      onChange={(e) => setRegistrationNo(e.target.value)}
+                    />
                   </div>
                 </div>
-                <div className="form-group">
-                  <label className="form-label">Zip Code</label>
-                  <input className="form-input" placeholder="Zip/Postal Code" value={hospitalZip} onChange={(e) => setHospitalZip(e.target.value)} />
+
+                <div>
+                  <FieldLabel htmlFor="reg-hosp-addr" required>
+                    Facility Address
+                  </FieldLabel>
+                  <textarea
+                    id="reg-hosp-addr"
+                    rows={2}
+                    className={textareaBaseClass}
+                    placeholder="123 Medical Avenue"
+                    value={hospitalAddress}
+                    onChange={(e) => setHospitalAddress(e.target.value)}
+                    required
+                  />
                 </div>
-                <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={loading}>
-                  {loading ? 'Setting Up Hospital...' : 'Complete Hospital Registration'}
-                </button>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  <div>
+                    <FieldLabel htmlFor="reg-hosp-city" required>
+                      City
+                    </FieldLabel>
+                    <input
+                      id="reg-hosp-city"
+                      type="text"
+                      className={inputBaseClass}
+                      placeholder="City"
+                      value={hospitalCity}
+                      onChange={(e) => setHospitalCity(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel htmlFor="reg-hosp-state" required>
+                      State
+                    </FieldLabel>
+                    <input
+                      id="reg-hosp-state"
+                      type="text"
+                      className={inputBaseClass}
+                      placeholder="State"
+                      value={hospitalState}
+                      onChange={(e) => setHospitalState(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel htmlFor="reg-hosp-zip">Postal Code</FieldLabel>
+                    <input
+                      id="reg-hosp-zip"
+                      type="text"
+                      className={`${inputBaseClass} font-mono`}
+                      placeholder="560001"
+                      value={hospitalZip}
+                      onChange={(e) => setHospitalZip(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <Button type="submit" variant="primary" fullWidth loading={loading}>
+                  {loading ? 'Setting up hospital...' : 'Complete Hospital Registration'}
+                </Button>
               </form>
             )}
 
-            {/* ===== BLOOD BANK STAFF Step 2 ===== */}
             {role === 'blood_bank_staff' && (
-              <form onSubmit={handleStep2Staff}>
-                <div className="form-group">
-                  <label className="form-label">Blood Bank Name</label>
-                  <input className="form-input" placeholder="e.g. Central Blood Bank" value={bankName} onChange={(e) => setBankName(e.target.value)} required />
+              <form onSubmit={handleStep2Staff} className="space-y-4">
+                <div>
+                  <FieldLabel htmlFor="reg-bank-name" required>
+                    Blood Bank Name
+                  </FieldLabel>
+                  <input
+                    id="reg-bank-name"
+                    type="text"
+                    className={inputBaseClass}
+                    placeholder="Central Regional Blood Bank"
+                    value={bankName}
+                    onChange={(e) => setBankName(e.target.value)}
+                    required
+                  />
                 </div>
-                <div className="form-group">
-                  <label className="form-label">Blood Bank Address</label>
-                  <textarea className="form-textarea" placeholder="Full address of the blood bank..." rows="2" value={bankAddress} onChange={(e) => setBankAddress(e.target.value)} required></textarea>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <FieldLabel htmlFor="reg-bank-license" required>
+                      License Number
+                    </FieldLabel>
+                    <input
+                      id="reg-bank-license"
+                      type="text"
+                      className={`${inputBaseClass} font-mono`}
+                      placeholder="BNK-2026-0042"
+                      value={licenseNumber}
+                      onChange={(e) => setLicenseNumber(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <FieldLabel htmlFor="reg-bank-phone">Facility Phone</FieldLabel>
+                    <input
+                      id="reg-bank-phone"
+                      type="tel"
+                      className={inputBaseClass}
+                      placeholder="Facility contact number"
+                      value={bankPhone}
+                      onChange={(e) => setBankPhone(e.target.value)}
+                    />
+                  </div>
                 </div>
-                <div className="form-group">
-                  <label className="form-label">License Number (Optional)</label>
-                  <input className="form-input" placeholder="e.g. BNK-2026-XXXX" value={licenseNumber} onChange={(e) => setLicenseNumber(e.target.value)} />
+
+                <div>
+                  <FieldLabel htmlFor="reg-bank-addr" required>
+                    Facility Address
+                  </FieldLabel>
+                  <textarea
+                    id="reg-bank-addr"
+                    rows={2}
+                    className={textareaBaseClass}
+                    placeholder="Full street address of the blood bank"
+                    value={bankAddress}
+                    onChange={(e) => setBankAddress(e.target.value)}
+                    required
+                  />
                 </div>
-                <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={loading}>
-                  {loading ? 'Setting Up Blood Bank...' : 'Complete Blood Bank Setup'}
-                </button>
+
+                <Button type="submit" variant="primary" fullWidth loading={loading}>
+                  {loading ? 'Setting up blood bank...' : 'Complete Blood Bank Setup'}
+                </Button>
               </form>
             )}
           </>
         )}
-
-        <div className="auth-footer">
-          Already have an account? <Link to="/login">Sign in</Link>
-        </div>
       </div>
+
+      <p className="mt-4 text-center text-xs text-[#64748B]">
+        Already registered?{' '}
+        <Link
+          to="/login"
+          className="font-semibold text-[#DC2626] hover:text-[#B91C1C] underline-offset-2 hover:underline"
+        >
+          Sign in
+        </Link>
+      </p>
     </div>
   );
 }

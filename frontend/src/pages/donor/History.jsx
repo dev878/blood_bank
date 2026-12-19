@@ -1,71 +1,116 @@
 import { useState, useEffect } from 'react';
+import { Droplet, HeartPulse } from 'lucide-react';
 import * as donationAPI from '../../api/donation';
+import { Card } from '../../components/ui/Card';
+import EmptyState from '../../components/ui/EmptyState';
+import StatusBadge from '../../components/ui/StatusBadge';
+import { AlertBanner } from '../../components/ui/FormControls';
 
 export default function DonorHistory() {
   const [donations, setDonations] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    fetchHistory();
+    let active = true;
+    const load = async () => {
+      try {
+        const res = await donationAPI.list({});
+        if (!active) return;
+        setDonations(res.donations || []);
+      } catch (err) {
+        if (active) {
+          setError(err.response?.data?.error || 'Failed to load donation history.');
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    load();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const fetchHistory = async () => {
-    try {
-      const { data } = await donationAPI.list({});
-      setDonations(data.donations || []);
-    } catch (err) {
-      console.error('Failed to fetch history:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  if (loading) {
-    return <div className="loading-container"><div className="spinner"></div><span>Loading history...</span></div>;
-  }
-
   return (
-    <div>
-      <div className="page-header">
-        <h1>Donation History</h1>
-        <p>Your complete donation timeline</p>
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-[#0F172A] tracking-tight">
+          Donation History
+        </h1>
+        <p className="text-sm text-[#64748B] mt-0.5">
+          Chronological record of your verified blood donations and hemoglobin screenings
+        </p>
       </div>
 
-      {donations.length === 0 ? (
-        <div className="card">
-          <div className="empty-state">
-            <div className="empty-icon">🩸</div>
-            <h3>No donations yet</h3>
-            <p>Your donation history will appear here after your first donation.</p>
-          </div>
+      {error && <AlertBanner tone="error">{error}</AlertBanner>}
+
+      {loading ? (
+        <div className="space-y-3">
+          {[1, 2, 3].map((i) => (
+            <div
+              key={i}
+              className="h-20 rounded-xl bg-white border border-[#E2E8F0] animate-pulse"
+            />
+          ))}
         </div>
+      ) : donations.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={Droplet}
+            title="No donations recorded yet"
+            description="Your verified donation records and hemoglobin readings will appear here after your first collection."
+          />
+        </Card>
       ) : (
-        <div style={{ display: 'grid', gap: '1rem' }}>
-          {donations.map((d, i) => (
-            <div key={d.id} className="card" style={{ display: 'flex', alignItems: 'center', gap: '1.5rem' }}>
-              <div style={{
-                width: 48, height: 48, borderRadius: '50%',
-                background: 'linear-gradient(135deg, var(--color-primary), #ef4444)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                color: 'white', fontWeight: 700, fontSize: '1rem', flexShrink: 0
-              }}>
-                #{donations.length - i}
-              </div>
-              <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-                  {new Date(d.donation_date).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}
+        <div className="space-y-3">
+          {donations.map((d, index) => (
+            <Card
+              key={d.id}
+              className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            >
+              <div className="flex items-center gap-4 min-w-0">
+                <div className="h-11 w-11 rounded-xl bg-[#FEF2F2] border border-red-200 text-[#DC2626] font-bold text-sm flex items-center justify-center shrink-0 tabular-nums">
+                  #{donations.length - index}
                 </div>
-                <div style={{ fontSize: '0.875rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>
-                  {d.units} unit(s) · {d.donation_type} · {d.blood_type}
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-[#0F172A]">
+                      {new Date(d.donation_date).toLocaleDateString('en-US', {
+                        year: 'numeric',
+                        month: 'long',
+                        day: 'numeric',
+                      })}
+                    </span>
+                    <StatusBadge
+                      status="info"
+                      label={d.donation_type || 'voluntary'}
+                    />
+                  </div>
+                  <p className="text-xs text-[#64748B] mt-1 tabular-nums">
+                    <span className="font-semibold text-[#DC2626]">
+                      {d.blood_type}
+                    </span>{' '}
+                    &middot; {d.units} {Number(d.units) === 1 ? 'unit' : 'units'} collected
+                    {d.blood_bank_name ? ` · ${d.blood_bank_name}` : ''}
+                  </p>
                 </div>
               </div>
-              {d.hemoglobin_reading && (
-                <div style={{ textAlign: 'right' }}>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Hemoglobin</div>
-                  <div style={{ fontWeight: 700, color: 'var(--color-success)' }}>{d.hemoglobin_reading} g/dL</div>
+
+              {d.hemoglobin_reading != null && (
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] self-start sm:self-center">
+                  <HeartPulse className="h-4 w-4 text-[#059669]" />
+                  <div>
+                    <div className="text-[10px] uppercase tracking-wider text-[#64748B]">
+                      Hemoglobin
+                    </div>
+                    <div className="text-xs font-semibold text-[#059669] tabular-nums">
+                      {d.hemoglobin_reading} g/dL
+                    </div>
+                  </div>
                 </div>
               )}
-            </div>
+            </Card>
           ))}
         </div>
       )}

@@ -1,145 +1,301 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { CheckCircle2, ClipboardList, Send } from 'lucide-react';
 import * as requestAPI from '../../api/request';
+import Button from '../../components/ui/Button';
+import { Card } from '../../components/ui/Card';
+import StatusBadge from '../../components/ui/StatusBadge';
+import EmptyState from '../../components/ui/EmptyState';
+import Modal from '../../components/ui/Modal';
+import { useToast } from '../../components/ui/ToastProvider';
+import { AlertBanner, FieldLabel, inputBaseClass } from '../../components/ui/FormControls';
 
-const RequestsView = () => {
+const URGENCY_ACCENT = {
+  critical: 'border-t-4 border-t-[#DC2626]',
+  urgent: 'border-t-4 border-t-[#D97706]',
+  routine: 'border-t-4 border-t-[#0284C7]',
+};
+
+export default function RequestsView() {
+  const toast = useToast();
+
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    fetchRequests();
-  }, []);
+  const [fulfillTarget, setFulfillTarget] = useState(null);
+  const [unitsProvided, setUnitsProvided] = useState('1');
+  const [fulfillLoading, setFulfillLoading] = useState(false);
+  const [fulfillError, setFulfillError] = useState('');
 
-  const fetchRequests = async () => {
+  const fetchRequests = useCallback(async () => {
     try {
       const res = await requestAPI.getAllRequests();
-      setRequests(res || []);
-    } catch (err) {
-      console.error(err);
+      setRequests(res.requests || []);
+    } catch {
+      toast.error('Failed to load hospital blood requests.');
     } finally {
       setLoading(false);
     }
+  }, [toast]);
+
+  useEffect(() => {
+    fetchRequests();
+  }, [fetchRequests]);
+
+  const openFulfillModal = (req) => {
+    const pending = Math.max(1, (req.units_required || 0) - (req.units_fulfilled || 0));
+    setFulfillTarget(req);
+    setUnitsProvided(String(pending));
+    setFulfillError('');
   };
 
-  const handleFulfill = async (id, pendingUnits) => {
-    const unitsToFulfill = prompt(`How many units are you dispatching to fulfill this request? (Pending: ${pendingUnits})`);
-    
-    if (!unitsToFulfill || isNaN(unitsToFulfill) || Number(unitsToFulfill) <= 0) {
-      if (unitsToFulfill !== null) alert("Please enter a valid number of units.");
+  const handleFulfillSubmit = async (e) => {
+    e.preventDefault();
+    if (!fulfillTarget) return;
+
+    const pendingUnits =
+      (fulfillTarget.units_required || 0) - (fulfillTarget.units_fulfilled || 0);
+    const num = parseInt(unitsProvided, 10);
+
+    if (!Number.isInteger(num) || num <= 0) {
+      setFulfillError('Enter a valid whole number of units.');
+      return;
+    }
+    if (num > pendingUnits) {
+      setFulfillError(`Cannot dispatch more than ${pendingUnits} pending unit(s).`);
       return;
     }
 
-    if (Number(unitsToFulfill) > pendingUnits) {
-      alert("You cannot fulfill more units than requested!");
-      return;
-    }
-
+    setFulfillLoading(true);
+    setFulfillError('');
     try {
-      await requestAPI.fulfillRequest(id, { units_provided: Number(unitsToFulfill) });
-      fetchRequests(); // refresh the list
+      await requestAPI.fulfillRequest(fulfillTarget.id, { units_provided: num });
+      toast.success(
+        `Dispatched ${num} unit(s) of ${fulfillTarget.blood_group} to ${fulfillTarget.hospital_name || 'hospital'}.`
+      );
+      setFulfillTarget(null);
+      fetchRequests();
     } catch (err) {
-      alert(err.response?.data?.error || 'Failed to fulfill request');
+      setFulfillError(
+        err.response?.data?.error || 'Insufficient stock or fulfillment error.'
+      );
+    } finally {
+      setFulfillLoading(false);
     }
   };
 
-  if (loading) return <div>Loading broadcasted requests...</div>;
+  if (loading) {
+    return (
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        {[1, 2, 3].map((i) => (
+          <div
+            key={i}
+            className="h-56 rounded-xl bg-white border border-[#E2E8F0] animate-pulse"
+          />
+        ))}
+      </div>
+    );
+  }
 
   return (
-    <div className="dashboard-container max-w-7xl mx-auto p-4 mt-6">
-      <div className="dashboard-card">
-        <h1 className="text-3xl font-bold mb-2">Hospital Network Requests</h1>
-        <p style={{ color: 'var(--text-secondary)', marginBottom: '2rem' }}>
-          Real-time broadcasts from connected hospitals and clinics. Fulfill them to dispatch units.
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-[#0F172A] tracking-tight">
+          Hospital Blood Requests
+        </h1>
+        <p className="text-sm text-[#64748B] mt-0.5">
+          Live demand broadcasts from connected hospitals — dispatch units via FIFO stock
         </p>
+      </div>
 
-        <div style={{ display: 'grid', gap: '1.5rem', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))' }}>
-          {requests.map(req => {
-            const isCompleted = req.status === 'fulfilled';
-            const pendingUnits = req.units_required - req.units_fulfilled;
-            
+      {requests.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon={ClipboardList}
+            title="No active hospital requests"
+            description="Incoming blood requests from partner hospitals will appear here."
+          />
+        </Card>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {requests.map((req) => {
+            const isFulfilled = req.status === 'fulfilled';
+            const isCancelled = req.status === 'cancelled';
+            const pendingUnits = Math.max(
+              0,
+              (req.units_required || 0) - (req.units_fulfilled || 0)
+            );
+            const isOverdue =
+              new Date(req.required_by) < new Date() && !isFulfilled && !isCancelled;
+
             return (
-              <div key={req.id} style={{ 
-                background: 'var(--surface-color)', 
-                padding: '1.5rem', 
-                borderRadius: '12px',
-                borderTop: req.urgency === 'critical' ? '4px solid #ef4444' : req.urgency === 'urgent' ? '4px solid #eab308' : '4px solid #3b82f6',
-                boxShadow: '0 4px 6px rgba(0,0,0,0.1)',
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between'
-              }}>
+              <Card
+                key={req.id}
+                className={[
+                  'p-5 flex flex-col justify-between gap-4',
+                  URGENCY_ACCENT[req.urgency] || URGENCY_ACCENT.routine,
+                ].join(' ')}
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-2xl font-bold text-[#DC2626] tabular-nums">
+                        {req.blood_group}
+                      </span>
+                      <span className="ml-2 text-sm font-semibold text-[#475569] tabular-nums">
+                        &times; {req.units_required} units
+                      </span>
+                    </div>
+                    <StatusBadge status={req.urgency} />
+                  </div>
+
+                  <div>
+                    <div className="text-sm font-semibold text-[#0F172A]">
+                      {req.hospital_name || 'Connected Hospital'}
+                    </div>
+                    {(req.city || req.state) && (
+                      <div className="text-xs text-[#64748B]">
+                        {[req.city, req.state].filter(Boolean).join(', ')}
+                      </div>
+                    )}
+                  </div>
+
+                  {(req.patient_name || req.diagnosis) && (
+                    <div className="text-xs text-[#475569] space-y-0.5">
+                      {req.patient_name && (
+                        <p>
+                          Patient: <strong className="text-[#0F172A]">{req.patient_name}</strong>
+                        </p>
+                      )}
+                      {req.diagnosis && (
+                        <p className="truncate">Diagnosis: {req.diagnosis}</p>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2 p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs">
+                    <div>
+                      <span className="text-[#64748B]">Status</span>
+                      <div className="mt-1">
+                        <StatusBadge status={req.status} />
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-[#64748B]">Fulfilled</span>
+                      <div className="mt-1 font-semibold text-[#0F172A] tabular-nums">
+                        {req.units_fulfilled || 0} / {req.units_required}
+                      </div>
+                    </div>
+                    <div className="col-span-2 pt-1 border-t border-[#E2E8F0]">
+                      <span className="text-[#64748B]">Required By: </span>
+                      <span
+                        className={[
+                          'font-semibold tabular-nums',
+                          isOverdue ? 'text-[#DC2626]' : 'text-[#0F172A]',
+                        ].join(' ')}
+                      >
+                        {new Date(req.required_by).toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.5rem' }}>
-                    <h3 style={{ fontSize: '1.5rem', fontWeight: 'bold', color: 'var(--primary-color)' }}>
-                      {req.blood_group} <span style={{ fontSize: '1rem', color: 'var(--text-secondary)' }}>x{req.units_required}</span>
-                    </h3>
-                    <span style={{ 
-                      padding: '4px 8px', borderRadius: '4px', fontSize: '12px', fontWeight: 'bold', textTransform: 'uppercase',
-                      backgroundColor: req.urgency === 'critical' ? 'rgba(239, 68, 68, 0.2)' : req.urgency === 'urgent' ? 'rgba(234, 179, 8, 0.2)' : 'rgba(59, 130, 246, 0.2)',
-                      color: req.urgency === 'critical' ? '#ef4444' : req.urgency === 'urgent' ? '#eab308' : '#3b82f6'
-                    }}>
-                      {req.urgency}
-                    </span>
-                  </div>
-                  
-                  <div style={{ fontSize: '14px', marginBottom: '1rem' }}>
-                     <div style={{ fontWeight: 'bold', color: 'var(--text-primary)' }}>{req.hospital_name}</div>
-                     <div style={{ color: 'var(--text-muted)' }}>{req.city}, {req.state}</div>
-                  </div>
-
-                  {(req.patient_name || req.patient_gender) && (
-                    <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '0.5rem' }}>
-                      {req.patient_name && <span>Patient: {req.patient_name}</span>}
-                      {req.patient_name && req.patient_gender && <span> &middot; </span>}
-                      {req.patient_gender && <span style={{ fontStyle: 'italic' }}>{req.patient_gender}</span>}
-                    </div>
-                  )}
-                  
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', fontSize: '13px', marginBottom: '1.5rem', padding: '0.75rem', backgroundColor: 'rgba(255,255,255,0.02)', borderRadius: '6px' }}>
-                    <div>
-                       <div style={{ color: 'var(--text-muted)' }}>Status</div>
-                       <div style={{ fontWeight: 'bold', color: isCompleted ? '#10b981' : 'var(--text-primary)', textTransform: 'capitalize' }}>{req.status.replace('_', ' ')}</div>
-                    </div>
-                    <div>
-                       <div style={{ color: 'var(--text-muted)' }}>Fulfilled</div>
-                       <div style={{ fontWeight: 'bold' }}>{req.units_fulfilled} / {req.units_required}</div>
-                    </div>
-                    <div style={{ gridColumn: '1 / -1', marginTop: '4px' }}>
-                       <div style={{ color: 'var(--text-muted)' }}>Required By</div>
-                       <div style={{ fontWeight: 'bold', color: new Date(req.required_by) < new Date() && !isCompleted ? '#ef4444' : 'var(--text-primary)' }}>
-                          {new Date(req.required_by).toLocaleString()}
-                       </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ marginTop: 'auto' }}>
-                  {!isCompleted ? (
-                    <button 
-                      onClick={() => handleFulfill(req.id, pendingUnits)}
-                      className="btn btn-primary btn-block"
-                      style={{ background: 'var(--primary-color)', color: 'white' }}
+                  {!isFulfilled && !isCancelled ? (
+                    <Button
+                      variant="primary"
+                      fullWidth
+                      onClick={() => openFulfillModal(req)}
                     >
-                      Dispatch / Fulfill Units
-                    </button>
+                      <Send className="h-3.5 w-3.5" />
+                      Dispatch / Fulfill ({pendingUnits} pending)
+                    </Button>
+                  ) : isFulfilled ? (
+                    <div className="h-10 rounded-lg border border-emerald-200 bg-emerald-50 text-[#059669] text-xs font-semibold flex items-center justify-center gap-1.5">
+                      <CheckCircle2 className="h-4 w-4" />
+                      Fully Fulfilled
+                    </div>
                   ) : (
-                    <button className="btn btn-block" disabled style={{ opacity: 0.5, cursor: 'not-allowed', border: '1px solid #10b981', color: '#10b981' }}>
-                      Fully Fulfilled ✓
-                    </button>
+                    <div className="h-10 rounded-lg border border-[#E2E8F0] bg-[#F1F5F9] text-[#64748B] text-xs font-medium flex items-center justify-center">
+                      Cancelled by Hospital
+                    </div>
                   )}
                 </div>
-              </div>
+              </Card>
             );
           })}
-          {requests.length === 0 && (
-            <div style={{ gridColumn: '1 / -1', textAlign: 'center', color: 'var(--text-muted)', padding: '3rem 0' }}>
-               No active blood requests from hospitals at this time.
+        </div>
+      )}
+
+      {/* Fulfill Request Modal */}
+      <Modal
+        open={Boolean(fulfillTarget)}
+        onClose={() => setFulfillTarget(null)}
+        title="Dispatch Blood Units"
+        description={
+          fulfillTarget
+            ? `${fulfillTarget.hospital_name || 'Hospital'} — ${fulfillTarget.blood_group}`
+            : ''
+        }
+      >
+        {fulfillError && (
+          <AlertBanner tone="error" className="mb-4">
+            {fulfillError}
+          </AlertBanner>
+        )}
+
+        <form onSubmit={handleFulfillSubmit} className="space-y-4">
+          {fulfillTarget && (
+            <div className="p-3 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] text-xs flex justify-between">
+              <span className="text-[#64748B]">Remaining Units Needed</span>
+              <span className="font-bold text-[#0F172A] tabular-nums">
+                {Math.max(
+                  0,
+                  (fulfillTarget.units_required || 0) -
+                    (fulfillTarget.units_fulfilled || 0)
+                )}
+              </span>
             </div>
           )}
-        </div>
 
-      </div>
+          <div>
+            <FieldLabel htmlFor="fulfill-units" required>
+              Units to Dispatch
+            </FieldLabel>
+            <input
+              id="fulfill-units"
+              type="number"
+              className={`${inputBaseClass} tabular-nums`}
+              min={1}
+              max={
+                fulfillTarget
+                  ? Math.max(
+                      1,
+                      (fulfillTarget.units_required || 0) -
+                        (fulfillTarget.units_fulfilled || 0)
+                    )
+                  : 1
+              }
+              step={1}
+              value={unitsProvided}
+              onChange={(e) => setUnitsProvided(e.target.value)}
+              required
+            />
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => setFulfillTarget(null)}
+              disabled={fulfillLoading}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" loading={fulfillLoading}>
+              {fulfillLoading ? 'Dispatching...' : 'Confirm Dispatch'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
-};
-
-export default RequestsView;
+}

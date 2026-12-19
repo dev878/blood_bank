@@ -7,11 +7,15 @@ const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
-// Interceptor to attach JWT from memory
 let getToken = () => null;
+let onUnauthorized = null;
 
 export function setTokenGetter(fn) {
   getToken = fn;
+}
+
+export function setUnauthorizedHandler(fn) {
+  onUnauthorized = fn;
 }
 
 api.interceptors.request.use((config) => {
@@ -25,9 +29,11 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
-      // Token expired or invalid — could trigger logout
-      console.warn('Authentication error:', error.response.data);
+    const status = error.response?.status;
+    const reqUrl = error.config?.url || '';
+    const isAuthRoute = reqUrl.includes('/auth/login') || reqUrl.includes('/auth/register');
+    if (status === 401 && !isAuthRoute && typeof onUnauthorized === 'function') {
+      onUnauthorized();
     }
     return Promise.reject(error);
   }

@@ -1,20 +1,17 @@
 {
   "name": "bloodbridge",
-  "version": "1.0.0",
-  "description": "Blood Bank Management System — full lifecycle from donor registration through hospital fulfillment",
+  "version": "2.0.0",
+  "description": "Blood Bank Management System — modular monolith from donor registration through hospital fulfillment",
   "private": true,
   "workspaces": [
-    "services/*",
     "frontend"
   ],
   "scripts": {
-    "start": "node gateway.js",
-    "dev:donor": "cd services/donor-service && npm run dev",
-    "dev:inventory": "cd services/inventory-service && npm run dev",
-    "dev:request": "cd services/request-service && npm run dev",
-    "dev:notification": "cd services/notification-service && npm run dev",
+    "start": "node backend/src/server.js",
+    "migrate": "node backend/src/db/migrate.js",
+    "dev:backend": "node --watch backend/src/server.js",
     "dev:frontend": "cd frontend && npm run dev",
-    "dev": "concurrently \"npm run dev:donor\" \"npm run dev:inventory\" \"npm run dev:request\" \"npm run dev:notification\" \"npm run dev:frontend\"",
+    "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\"",
     "test": "node --test tests/*.test.js",
     "test:smoke": "node scripts/e2e-smoke.js",
     "build:frontend": "npm run build --workspace=frontend"
@@ -26,8 +23,13 @@
     "donor-management"
   ],
   "license": "MIT",
-  "devDependencies": {},
   "dependencies": {
-    "concurrently": "^9.2.1"
+    "bcryptjs": "^2.4.3",
+    "concurrently": "^9.2.1",
+    "cors": "^2.8.6",
+    "dotenv": "^16.6.1",
+    "express": "^4.22.3",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.23.1"
   }
 }
