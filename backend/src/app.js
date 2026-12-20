@@ -75,12 +75,18 @@ function createApp() {
         : /password authentication/i.test(msg)
         ? 'INVALID_DB_CREDENTIALS'
         : 'CHECK_RENDER_DB_ENV';
+      const dbHint = msg
+        .replace(/postgres(?:ql)?:\/\/\S+/gi, '[url]')
+        .replace(/"[^"]*"/g, '"[id]"')
+        .replace(/\S+@\S+/g, '[redacted]')
+        .slice(0, 120);
       return res.status(503).json({
         status: 'degraded',
         service: 'bloodbridge-backend',
         database: 'disconnected',
         db_error_code: dbErrorCode,
         db_reason: dbReason,
+        db_hint: dbHint,
         timestamp: new Date().toISOString(),
       });
     }
