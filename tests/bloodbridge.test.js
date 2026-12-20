@@ -223,6 +223,7 @@ describe('Environment & SSL Config Guards', () => {
   it('enables SSL for non-localhost DATABASE_URL and disables for localhost', () => {
     assert.equal(shouldUseSsl('postgresql://postgres:pass@localhost:5432/bloodbridge'), false);
     assert.equal(shouldUseSsl('postgresql://postgres:pass@127.0.0.1:5432/bloodbridge'), false);
+    assert.equal(shouldUseSsl('postgresql://user:pass@dpg-abc123-a/bloodbridge'), false);
     assert.equal(shouldUseSsl('postgresql://postgres:pass@aws-0-ap-south-1.pooler.supabase.com:6543/postgres'), true);
   });
 

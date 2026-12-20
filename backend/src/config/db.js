@@ -9,13 +9,18 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
  * @returns {boolean}
  */
 function shouldUseSsl(connectionString) {
-  if ((process.env.PGSSLMODE || '').toLowerCase() === 'disable') return false;
-  if ((process.env.PGSSLMODE || '').toLowerCase() === 'require') return true;
+  const envMode = (process.env.PGSSLMODE || '').trim().toLowerCase();
+  if (envMode === 'disable') return false;
+  if (envMode === 'require') return true;
   try {
     const parsed = new URL(connectionString);
-    if (parsed.searchParams.get('sslmode') === 'disable') return false;
-    if (parsed.searchParams.get('sslmode') === 'require') return true;
-    return !LOCAL_HOSTS.has(parsed.hostname.toLowerCase());
+    const sslParam = (parsed.searchParams.get('sslmode') || '').trim().toLowerCase();
+    if (sslParam === 'disable') return false;
+    if (sslParam === 'require') return true;
+    const host = parsed.hostname.toLowerCase();
+    if (LOCAL_HOSTS.has(host)) return false;
+    // Internal Render/Docker service names (e.g. dpg-xxx-a, postgres) contain no dot and do not use SSL
+    return host.includes('.');
   } catch {
     return process.env.NODE_ENV === 'production';
   }
@@ -27,7 +32,7 @@ function resolvePoolConfig(connectionString = resolveConnectionString()) {
     connectionString,
     max: 15,
     idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 5000,
+    connectionTimeoutMillis: 10000,
     ...(useSsl ? { ssl: { rejectUnauthorized: false } } : {}),
   };
 }

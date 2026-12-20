@@ -53,11 +53,22 @@ function createApp() {
         database: 'connected',
         timestamp: new Date().toISOString(),
       });
-    } catch {
+    } catch (err) {
+      const msg = String(err && err.message ? err.message : '');
+      const dbErrorCode =
+        (err && err.code) ||
+        (/does not support ssl/i.test(msg)
+          ? 'SSL_UNSUPPORTED'
+          : /timeout/i.test(msg)
+          ? 'TIMEOUT'
+          : /terminated|closed/i.test(msg)
+          ? 'CONNECTION_TERMINATED'
+          : 'DB_CONNECT_ERROR');
       return res.status(503).json({
         status: 'degraded',
         service: 'bloodbridge-backend',
         database: 'disconnected',
+        db_error_code: dbErrorCode,
         timestamp: new Date().toISOString(),
       });
     }

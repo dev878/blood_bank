@@ -2,11 +2,17 @@ const path = require('path');
 const { validateEnv, getPort } = require('./config/env');
 const { closePool } = require('./config/db');
 const { createApp } = require('./app');
+const { runMigrations } = require('./db/migrate');
 
 function startServer() {
   validateEnv();
   const port = getPort();
   const app = createApp();
+
+  // Ensure idempotent schema migrations run even if Render boots via `node gateway.js` or Docker CMD
+  runMigrations().catch((err) => {
+    console.error('[server] Startup migration warning:', err.message);
+  });
 
   const server = app.listen(port, () => {
     console.log(`[server] BloodBridge API listening on port ${port}`);
