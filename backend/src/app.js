@@ -64,11 +64,23 @@ function createApp() {
           : /terminated|closed/i.test(msg)
           ? 'CONNECTION_TERMINATED'
           : 'DB_CONNECT_ERROR');
+      const dbReason = /tenant or user not found/i.test(msg)
+        ? 'SUPABASE_TENANT_OR_USER_NOT_FOUND'
+        : /max clients/i.test(msg)
+        ? 'POOLER_MAX_CLIENTS_REACHED'
+        : /circuit breaker/i.test(msg)
+        ? 'SUPABASE_CIRCUIT_BREAKER_OPEN'
+        : /dbhandler/i.test(msg)
+        ? 'SUPABASE_DB_PAUSED_OR_EXITED'
+        : /password authentication/i.test(msg)
+        ? 'INVALID_DB_CREDENTIALS'
+        : 'CHECK_RENDER_DB_ENV';
       return res.status(503).json({
         status: 'degraded',
         service: 'bloodbridge-backend',
         database: 'disconnected',
         db_error_code: dbErrorCode,
+        db_reason: dbReason,
         timestamp: new Date().toISOString(),
       });
     }
