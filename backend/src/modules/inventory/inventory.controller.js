@@ -112,8 +112,14 @@ async function listInventory(req, res, next) {
     }
 
     if (status && status !== 'all') {
-      params.push(status);
-      query += ` AND i.status = $${params.length}`;
+      if (status === 'reserved') {
+        query += ` AND (i.status = 'reserved' OR i.units_reserved > 0)`;
+      } else if (status === 'available') {
+        query += ` AND i.status = 'available' AND i.units_available > 0`;
+      } else {
+        params.push(status);
+        query += ` AND i.status = $${params.length}`;
+      }
     }
 
     query += ' ORDER BY i.expiry_date ASC, i.collection_date ASC';

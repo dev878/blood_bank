@@ -153,7 +153,7 @@ export default function Navbar() {
               </span>
             </Link>
 
-            <nav className="hidden md:flex items-center gap-6" aria-label="Primary">
+            <nav className="hidden lg:flex items-center gap-5" aria-label="Primary">
               {links.map((link) => {
                 const isCustomMatch = link.alsoMatch?.includes(location.pathname);
                 return (
@@ -216,7 +216,7 @@ export default function Navbar() {
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation menu"
-              className="md:hidden p-2 rounded-lg text-[#475569] hover:text-[#1C1D20] hover:bg-[#F3F4F6] cursor-pointer"
+              className="lg:hidden p-2 rounded-lg text-[#475569] hover:text-[#1C1D20] hover:bg-[#F3F4F6] cursor-pointer"
             >
               <Menu className="h-5 w-5" />
             </button>
@@ -224,10 +224,10 @@ export default function Navbar() {
         </div>
       </header>
 
-      {/* Charcoal Mobile slide-out drawer (< 768px) */}
+      {/* Charcoal Mobile slide-out drawer (< 1024px) */}
       {mobileOpen && (
         <div
-          className="no-print fixed inset-0 z-50 md:hidden flex justify-end bg-[#1C1D20]/45 backdrop-blur-[1px]"
+          className="no-print fixed inset-0 z-50 lg:hidden flex justify-end bg-[#1C1D20]/45 backdrop-blur-[1px]"
           role="dialog"
           aria-modal="true"
           aria-label="Mobile navigation"

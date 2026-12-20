@@ -290,43 +290,65 @@ async function demoLogin(req, res, next) {
           );
         }
 
-        // Seed 1 sample approved donor
-        const seedDonorUser = await client.query(
-          `INSERT INTO users (email, password_hash, role, full_name, phone, abha_id)
-           VALUES ($1, $2, 'donor', 'Meera Joshi (Sample Donor)', '+91-9800000010', $3)
-           RETURNING id`,
-          [`demo-seed-donor-${hex}@bloodbridge.demo`, passwordHash, generateDemoAbhaId()]
+        // Seed 1 sample approved donor only if not already present
+        const existingSeedDonor = await client.query(
+          `SELECT d.id FROM donors d JOIN users u ON d.user_id = u.id
+           WHERE u.full_name = 'Meera Joshi (Sample Donor)' AND d.status = 'eligible'
+           LIMIT 1`
         );
-        await client.query(
-          `INSERT INTO donors (
-             user_id, blood_type, gender, date_of_birth, address, status,
-             screening_passed, last_screened_at
-           )
-           VALUES ($1, 'O+', 'Female', '1995-04-12', '22 Park Street', 'eligible', true, NOW())`,
-          [seedDonorUser.rows[0].id]
-        );
+        if (existingSeedDonor.rows.length === 0) {
+          const seedDonorUser = await client.query(
+            `INSERT INTO users (email, password_hash, role, full_name, phone, abha_id)
+             VALUES ($1, $2, 'donor', 'Meera Joshi (Sample Donor)', '+91-9800000010', $3)
+             RETURNING id`,
+            [`demo-seed-donor-${hex}@bloodbridge.demo`, passwordHash, generateDemoAbhaId()]
+          );
+          await client.query(
+            `INSERT INTO donors (
+               user_id, blood_type, gender, date_of_birth, address, status,
+               screening_passed, last_screened_at
+             )
+             VALUES ($1, 'O+', 'Female', '1995-04-12', '22 Park Street', 'eligible', true, NOW())`,
+            [seedDonorUser.rows[0].id]
+          );
+        }
 
-        // Seed 1 sample partner hospital + pending blood request
-        const seedHospUser = await client.query(
-          `INSERT INTO users (email, password_hash, role, full_name, phone)
-           VALUES ($1, $2, 'hospital_admin', 'City Trauma Desk', '+91-9800000011')
-           RETURNING id`,
-          [`demo-seed-hosp-${hex}@bloodbridge.demo`, passwordHash]
+        // Seed 1 sample partner hospital + pending blood request (reuse if already seeded)
+        const existingSeedHosp = await client.query(
+          `SELECT id FROM hospitals WHERE hospital_name = 'City Trauma & Medical Center' LIMIT 1`
         );
-        const seedHosp = await client.query(
-          `INSERT INTO hospitals (user_id, hospital_name, registration_no, address, city, state, zip_code, is_verified)
-           VALUES ($1, 'City Trauma & Medical Center', $2, '10 Ring Road', 'Bengaluru', 'Karnataka', '560001', true)
-           RETURNING id`,
-          [seedHospUser.rows[0].id, `HOSP-SEED-${hex.slice(0, 6).toUpperCase()}`]
+        let seedHospId = existingSeedHosp.rows[0]?.id;
+        if (!seedHospId) {
+          const seedHospUser = await client.query(
+            `INSERT INTO users (email, password_hash, role, full_name, phone)
+             VALUES ($1, $2, 'hospital_admin', 'City Trauma Desk', '+91-9800000011')
+             RETURNING id`,
+            [`demo-seed-hosp-${hex}@bloodbridge.demo`, passwordHash]
+          );
+          const seedHosp = await client.query(
+            `INSERT INTO hospitals (user_id, hospital_name, registration_no, address, city, state, zip_code, is_verified)
+             VALUES ($1, 'City Trauma & Medical Center', $2, '10 Ring Road', 'Bengaluru', 'Karnataka', '560001', true)
+             RETURNING id`,
+            [seedHospUser.rows[0].id, `HOSP-SEED-${hex.slice(0, 6).toUpperCase()}`]
+          );
+          seedHospId = seedHosp.rows[0].id;
+        }
+        const existingPendingReq = await client.query(
+          `SELECT id FROM blood_requests
+           WHERE hospital_id = $1 AND patient_name = 'Arjun Mehta' AND status = 'pending' AND required_by > NOW()
+           LIMIT 1`,
+          [seedHospId]
         );
-        await client.query(
-          `INSERT INTO blood_requests (
-             hospital_id, blood_group, component_type, units_required, urgency,
-             patient_name, diagnosis, required_by, status
-           )
-           VALUES ($1, 'O+', 'PRBC', 2, 'urgent', 'Arjun Mehta', 'Post-op hemoglobin support', NOW() + INTERVAL '24 hours', 'pending')`,
-          [seedHosp.rows[0].id]
-        );
+        if (existingPendingReq.rows.length === 0) {
+          await client.query(
+            `INSERT INTO blood_requests (
+               hospital_id, blood_group, component_type, units_required, urgency,
+               patient_name, diagnosis, required_by, status
+             )
+             VALUES ($1, 'O+', 'PRBC', 2, 'urgent', 'Arjun Mehta', 'Post-op hemoglobin support', NOW() + INTERVAL '24 hours', 'pending')`,
+            [seedHospId]
+          );
+        }
 
         await client.query(
           `INSERT INTO notifications (user_id, type, title, message)
@@ -354,40 +376,69 @@ async function demoLogin(req, res, next) {
         createdUser.hospital_id = hospId;
         createdUser.hospital_name = hospRes.rows[0].hospital_name;
 
-        // Seed partner blood bank with live cleared stock
-        const seedBankUser = await client.query(
-          `INSERT INTO users (email, password_hash, role, full_name, phone)
-           VALUES ($1, $2, 'blood_bank_staff', 'Partner Bank Coordinator', '+91-9800000020')
-           RETURNING id`,
-          [`demo-seed-bank-${hex}@bloodbridge.demo`, passwordHash]
+        // Reuse existing Regional Central Blood Bank if already seeded to avoid duplicate stock rows
+        const existingPartnerBank = await client.query(
+          `SELECT id, user_id FROM blood_banks WHERE name = 'Regional Central Blood Bank' LIMIT 1`
         );
-        const seedBank = await client.query(
-          `INSERT INTO blood_banks (user_id, name, address, phone, license_number, is_active)
-           VALUES ($1, 'Regional Central Blood Bank', '15 MG Road', '+91-9800000021', $2, true)
-           RETURNING id`,
-          [seedBankUser.rows[0].id, `BB-PARTNER-${hex.slice(0, 6).toUpperCase()}`]
-        );
-        const partnerBankId = seedBank.rows[0].id;
+        let partnerBankId = existingPartnerBank.rows[0]?.id;
+        let partnerUserId = existingPartnerBank.rows[0]?.user_id;
+        let invAId;
 
-        const invA = await client.query(
-          `INSERT INTO inventory (
-             blood_bank_id, blood_type, component_type, units_total, units_available,
-             collection_date, expiry_date, status, tti_status
-           )
-           VALUES ($1, 'A+', 'Whole Blood', 4, 3, CURRENT_DATE - 10, CURRENT_DATE + 25, 'available', 'cleared')
-           RETURNING id`,
-          [partnerBankId]
-        );
-        await client.query(
-          `INSERT INTO inventory (
-             blood_bank_id, blood_type, component_type, units_total, units_available,
-             collection_date, expiry_date, status, tti_status
-           )
-           VALUES
-             ($1, 'O+', 'PRBC', 5, 5, CURRENT_DATE - 8, CURRENT_DATE + 34, 'available', 'cleared'),
-             ($1, 'B+', 'Platelets', 2, 2, CURRENT_DATE - 1, CURRENT_DATE + 4, 'available', 'cleared')`,
-          [partnerBankId]
-        );
+        if (!partnerBankId) {
+          const seedBankUser = await client.query(
+            `INSERT INTO users (email, password_hash, role, full_name, phone)
+             VALUES ($1, $2, 'blood_bank_staff', 'Partner Bank Coordinator', '+91-9800000020')
+             RETURNING id`,
+            [`demo-seed-bank-${hex}@bloodbridge.demo`, passwordHash]
+          );
+          partnerUserId = seedBankUser.rows[0].id;
+          const seedBank = await client.query(
+            `INSERT INTO blood_banks (user_id, name, address, phone, license_number, is_active)
+             VALUES ($1, 'Regional Central Blood Bank', '15 MG Road', '+91-9800000021', $2, true)
+             RETURNING id`,
+            [partnerUserId, `BB-PARTNER-${hex.slice(0, 6).toUpperCase()}`]
+          );
+          partnerBankId = seedBank.rows[0].id;
+
+          const invA = await client.query(
+            `INSERT INTO inventory (
+               blood_bank_id, blood_type, component_type, units_total, units_available,
+               collection_date, expiry_date, status, tti_status
+             )
+             VALUES ($1, 'A+', 'Whole Blood', 4, 3, CURRENT_DATE - 10, CURRENT_DATE + 25, 'available', 'cleared')
+             RETURNING id`,
+            [partnerBankId]
+          );
+          invAId = invA.rows[0].id;
+          await client.query(
+            `INSERT INTO inventory (
+               blood_bank_id, blood_type, component_type, units_total, units_available,
+               collection_date, expiry_date, status, tti_status
+             )
+             VALUES
+               ($1, 'O+', 'PRBC', 5, 5, CURRENT_DATE - 8, CURRENT_DATE + 34, 'available', 'cleared'),
+               ($1, 'B+', 'Platelets', 2, 2, CURRENT_DATE - 1, CURRENT_DATE + 4, 'available', 'cleared')`,
+            [partnerBankId]
+          );
+        } else {
+          const existingInvA = await client.query(
+            `SELECT id FROM inventory WHERE blood_bank_id = $1 ORDER BY id ASC LIMIT 1`,
+            [partnerBankId]
+          );
+          invAId = existingInvA.rows[0]?.id;
+          if (!invAId) {
+            const invA = await client.query(
+              `INSERT INTO inventory (
+                 blood_bank_id, blood_type, component_type, units_total, units_available,
+                 collection_date, expiry_date, status, tti_status
+               )
+               VALUES ($1, 'A+', 'Whole Blood', 4, 3, CURRENT_DATE - 10, CURRENT_DATE + 25, 'available', 'cleared')
+               RETURNING id`,
+              [partnerBankId]
+            );
+            invAId = invA.rows[0].id;
+          }
+        }
 
         await client.query(
           `INSERT INTO blood_requests (
@@ -411,7 +462,7 @@ async function demoLogin(req, res, next) {
         await client.query(
           `INSERT INTO dispatch_logs (request_id, blood_bank_id, inventory_id, units_dispatched, dispatched_by)
            VALUES ($1, $2, $3, 1, $4)`,
-          [partialReq.rows[0].id, partnerBankId, invA.rows[0].id, seedBankUser.rows[0].id]
+          [partialReq.rows[0].id, partnerBankId, invAId, partnerUserId]
         );
       } else if (role === 'donor') {
         const donorRes = await client.query(

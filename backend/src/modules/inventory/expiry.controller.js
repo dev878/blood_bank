@@ -11,7 +11,7 @@ async function scanExpiringInventory(bloodBankId, db = pool) {
   await syncExpiredInventory(db);
   const result = await db.query(
     `SELECT i.id, i.blood_type, i.component_type, i.units_available, i.expiry_date, i.blood_bank_id,
-            EXTRACT(DAY FROM i.expiry_date - CURRENT_DATE) AS days_until_expiry
+            (i.expiry_date - CURRENT_DATE)::int AS days_until_expiry
      FROM inventory i
      WHERE i.blood_bank_id = $1
        AND i.status = 'available'

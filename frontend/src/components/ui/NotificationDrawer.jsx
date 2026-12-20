@@ -61,7 +61,11 @@ export default function NotificationDrawer({
               Notifications
             </h2>
             <p className="font-mono text-[11px] text-[#9CA3AF] tabular-nums mt-0.5">
-              {unreadCount > 0 ? `${unreadCount} unread` : 'All caught up'}
+              {loading
+                ? 'Refreshing feed...'
+                : unreadCount > 0
+                ? `${unreadCount} unread`
+                : 'All caught up'}
             </p>
           </div>
           <div className="flex items-center gap-2">
